@@ -115,7 +115,7 @@ func resolve(cands []*Def, file, parent string, lang map[string]string, call boo
 	return nil, false
 }
 
-// graph loads all edges. It stays in memory until the index changes.
+// graph returns all edges. It stays in memory until the index changes.
 func (x *Index) graph(ctx context.Context) (*graph, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -124,14 +124,45 @@ func (x *Index) graph(ctx context.Context) (*graph, error) {
 	if x.g != nil && x.g.gen == gen {
 		return x.g, nil
 	}
-	g := &graph{gen: gen, defs: map[int64]*Def{}, lang: map[string]string{}, in: map[int64][]edge{}, out: map[int64][]edge{}, unsure: map[int64]int{}, maybe: map[string]int{}}
+	g, err := x.load(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	g.gen, x.g = gen, g
+	return g, nil
+}
+
+// part limits load to the edges from and to one definition.
+type part struct{ defs, syms, occs, refs string }
+
+var near = part{
+	defs: "WHERE d.name IN (" + namesNear + `) OR d.id IN (SELECT r.def FROM name n JOIN ref r ON r.name=n.id WHERE n.text=:name
+		UNION SELECT o.def FROM sym s JOIN occ o ON o.sym=s.id WHERE s.name=:name)`,
+	syms: "WHERE name IN (" + namesNear + ")",
+	occs: ` AND o.rowid IN (SELECT rowid FROM occ WHERE def>0 AND def=:id
+		UNION SELECT o.rowid FROM sym s JOIN occ o ON o.sym=s.id WHERE s.name=:name)`,
+	refs: ` AND r.rowid IN (SELECT rowid FROM ref WHERE def>0 AND def=:id
+		UNION SELECT r.rowid FROM name n JOIN ref r ON r.name=n.id WHERE n.text=:name)`,
+}
+
+const namesNear = `SELECT :name UNION SELECT n.text FROM ref r JOIN name n ON n.id=r.name WHERE r.def>0 AND r.def=:id
+	UNION SELECT s.name FROM occ o JOIN sym s ON s.id=o.sym WHERE o.def>0 AND o.def=:id`
+
+// load reads all edges, or only those from and to one definition.
+func (x *Index) load(ctx context.Context, only *Def) (*graph, error) {
+	var p part
+	var args []any
+	if only != nil {
+		p, args = near, []any{sql.Named("id", only.ID), sql.Named("name", only.Name)}
+	}
+	g := &graph{defs: map[int64]*Def{}, lang: map[string]string{}, in: map[int64][]edge{}, out: map[int64][]edge{}, unsure: map[int64]int{}, maybe: map[string]int{}}
 	// One transaction, so that all queries see the same state.
 	tx, err := x.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck // it only reads
-	ds, err := queryDefs(ctx, tx, "")
+	ds, err := queryDefs(ctx, tx, p.defs, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +210,7 @@ func (x *Index) graph(ctx context.Context) (*graph, error) {
 			e.n, e.exact = e.n+n, e.exact && exact
 		}
 	}
-	symDef, lost, err := symbols(ctx, tx, byName, "")
+	symDef, lost, err := symbols(ctx, tx, byName, p.syms, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -188,30 +219,30 @@ func (x *Index) graph(ctx context.Context) (*graph, error) {
 		name string
 	}
 	fallback := map[use]bool{} // uses of a lost symbol
-	rows, err = tx.QueryContext(ctx, "SELECT f.id, f.path, o.def, o.sym, s.name, count(*) FROM occ o JOIN file f ON f.id=o.file JOIN sym s ON s.id=o.sym WHERE s.path<>'' GROUP BY o.file, o.def, o.sym")
+	rows, err = tx.QueryContext(ctx, "SELECT f.id, f.path, o.def, o.sym, s.name, count(*) FROM occ o JOIN file f ON f.id=o.file JOIN sym s ON s.id=o.sym WHERE s.path<>'' "+p.occs+" GROUP BY o.file, o.def, o.sym", args...)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var file, def, sym int64
-		var path, name string
+		var from, name string
 		var n int
-		if err := rows.Scan(&file, &path, &def, &sym, &name, &n); err != nil {
+		if err := rows.Scan(&file, &from, &def, &sym, &name, &n); err != nil {
 			return nil, err
 		}
 		if lost[sym] {
 			fallback[use{file, name}] = true
 		}
-		add(path, def, symDef[sym], n, true)
+		add(from, def, symDef[sym], n, true)
 	}
 	if err := firstErr(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
 	where := "WHERE f.scip=0"
 	if len(fallback) > 0 {
-		where = ""
+		where = "WHERE 1"
 	}
-	rows, err = tx.QueryContext(ctx, "SELECT f.id, f.scip, f.path, r.def, n.text, r.call, r.lines FROM ref r JOIN file f ON f.id=r.file JOIN name n ON n.id=r.name "+where)
+	rows, err = tx.QueryContext(ctx, "SELECT f.id, f.scip, f.path, r.def, n.text, r.call, r.lines FROM ref r JOIN file f ON f.id=r.file JOIN name n ON n.id=r.name "+where+p.refs, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +289,6 @@ func (x *Index) graph(ctx context.Context) (*graph, error) {
 	for _, e := range fs {
 		g.files = append(g.files, *e)
 	}
-	x.g = g
 	return g, nil
 }
 

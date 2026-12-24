@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -112,8 +113,24 @@ func (x *Index) note(ctx context.Context) string {
 }
 
 type rule struct {
-	glob     string
+	glob     string // for the full path; for the last part of the path if name = true
+	name     bool
+	plain    bool // the glob has no special characters after an optional first *
 	neg, dir bool
+}
+
+func (r *rule) match(p string) bool {
+	if r.name {
+		p = p[strings.LastIndexByte(p, '/')+1:]
+	}
+	if r.plain { // most rules: a name or *.ext
+		if tail, ok := strings.CutPrefix(r.glob, "*"); ok {
+			return strings.HasSuffix(p, tail)
+		}
+		return p == r.glob
+	}
+	ok, _ := doublestar.Match(r.glob, p)
+	return ok
 }
 
 // compile changes .gitignore lines, valid below the folder base, to globs for full paths.
@@ -128,10 +145,16 @@ func compile(base string, lines []string) ([]rule, error) {
 		l, r.neg = strings.CutPrefix(l, "!")
 		l, r.dir = strings.CutSuffix(l, "/")
 		l = strings.TrimPrefix(l, `\`)
-		if !strings.Contains(l, "/") {
-			l = "**/" + l // a plain name matches at each level
+		if r.name = !strings.Contains(l, "/"); r.name { // it matches at each level
+			r.glob = l
+		} else {
+			r.glob = path.Join(escapeGlob(base), strings.TrimPrefix(l, "/"))
 		}
-		r.glob = path.Join(escapeGlob(base), strings.TrimPrefix(l, "/"))
+		first := r.glob
+		if r.name {
+			first = strings.TrimPrefix(first, "*")
+		}
+		r.plain = !strings.ContainsAny(first, `*?[{\\`)
 		if !doublestar.ValidatePattern(r.glob) {
 			return nil, fmt.Errorf("bad pattern %q", l)
 		}
@@ -147,10 +170,8 @@ func escapeGlob(s string) string {
 // match applies the rules to one path. As in Git, the last rule that matches decides.
 func match(rs []rule, p string, isDir bool) bool {
 	for i := len(rs) - 1; i >= 0; i-- {
-		if r := rs[i]; !r.dir || isDir {
-			if ok, _ := doublestar.Match(r.glob, p); ok {
-				return !r.neg
-			}
+		if r := &rs[i]; (!r.dir || isDir) && r.match(p) {
+			return !r.neg
 		}
 	}
 	return false
@@ -256,7 +277,7 @@ var skipDirs = map[string]bool{".git": true, ".hg": true, ".svn": true, dirName:
 
 // walk is for folders without Git. It reads the .gitignore files itself.
 func (l *lister) walk(ctx context.Context, dir string) error {
-	var rules []rule
+	inDir := map[string][]rule{} // rules of a folder and of the folders above it
 	return filepath.WalkDir(l.x.path(dir), func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // an unreadable folder must not stop the index
@@ -266,6 +287,7 @@ func (l *lister) walk(ctx context.Context, dir string) error {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
+		rules := inDir[path.Dir(rel)]
 		if match(rules, rel, d.IsDir()) || d.IsDir() && skipDirs[d.Name()] {
 			if d.IsDir() {
 				return filepath.SkipDir
@@ -288,8 +310,9 @@ func (l *lister) walk(ctx context.Context, dir string) error {
 			if err != nil {
 				l.x.Log("%s: %v", p, err)
 			}
-			rules = append(rules, more...)
+			rules = append(slices.Clip(rules), more...)
 		}
+		inDir[path.Clean(filepath.ToSlash(rel))] = rules
 		return ctx.Err()
 	})
 }

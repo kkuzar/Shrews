@@ -208,6 +208,37 @@ func exactRepo(t *testing.T) *Index {
 	return x
 }
 
+// `calls` reads only a part of the edges. It must agree with the full graph.
+func TestLoadPart(t *testing.T) {
+	x := exactRepo(t)
+	write(t, x.Root, "m/d.go", "package m\n\nfunc extra(t T) { t.Close(); Helper(); extra(t); use(t, U{}) }\n")
+	check := func() {
+		update(t, x, false)
+		all, err := x.load(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		edges := 0
+		for id, d := range all.defs {
+			g, err := x.load(context.Background(), d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			edges += len(g.in[id])
+			if !slices.Equal(g.in[id], all.in[id]) || !slices.Equal(g.out[id], all.out[id]) || g.unsure[id] != all.unsure[id] || g.maybe[d.Name] != all.maybe[d.Name] {
+				t.Errorf("%s %s:\n part %v %v\n full %v %v", d.File, d.full(), g.in[id], g.out[id], all.in[id], all.out[id])
+			}
+		}
+		if edges < 5 {
+			t.Errorf("only %d edges", edges)
+		}
+	}
+	check()
+	write(t, x.Root, "m/b.go", "package m\n\ntype T struct{}\n\nfunc (T) Close() { Helper() }\n\ntype U struct{}\n\nfunc (U) Close() {}\n")
+	write(t, x.Root, "m/e.go", "package m\n\nfunc Helper() {}\n") // Helper moved: exact and syntax edges together
+	check()
+}
+
 func TestExactAfterEdits(t *testing.T) {
 	x := exactRepo(t)
 	check := func(label string) {

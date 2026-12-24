@@ -480,14 +480,14 @@ func (x *Index) calls(ctx context.Context, w io.Writer, name string, n int) erro
 	if len(ds) == 0 {
 		return x.missing(ctx, w, name)
 	}
-	g, err := x.graph(ctx)
-	if err != nil {
-		return err
-	}
 	for i, d := range ds {
 		if i == 3 {
 			fmt.Fprintf(w, "%d more definitions; use Type.%s or file:%s\n", len(ds)-i, d.Name, d.Name)
 			break
+		}
+		g, err := x.load(ctx, &d)
+		if err != nil {
+			return err
 		}
 		fmt.Fprintf(w, "%s %s\n", d.loc(), d.Sig)
 		for _, s := range []struct {
