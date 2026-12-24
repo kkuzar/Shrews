@@ -1,0 +1,520 @@
+package core
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Usage describes the questions. The CLI, the MCP server and `shrews agents` all show this text.
+const Usage = `s QUERY           text or regex search. Filters: file:PATH -file:PATH lang:go case:yes "exact phrase"
+find WORDS        find functions, types and documents by meaning words (BM25)
+show NAME|FILE    source of a definition (Name, Type.Name, file.go:Name, file.go:42); a file path gives its outline
+refs NAME         who uses NAME, grouped by file, with the function that holds each use
+calls NAME        what NAME calls, and who calls NAME`
+
+// Labels explains how much to trust an answer.
+const Labels = `Labels: [exact] = compiler data (SCIP). [syntax] = same name in the syntax tree, can be a different symbol. [text] = text match only.`
+
+const defCols = "d.id, d.name, d.parent, d.kind, d.sig, f.path, d.doc, d.line, d.end FROM def d JOIN file f ON f.id=d.file "
+
+func (x *Index) defs(ctx context.Context, where string, a ...any) ([]Def, error) {
+	return queryDefs(ctx, x.db, where, a...)
+}
+
+func queryDefs(ctx context.Context, q querier, where string, a ...any) ([]Def, error) {
+	rows, err := q.QueryContext(ctx, "SELECT "+defCols+where, a...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Def
+	for rows.Next() {
+		var d Def
+		if err := rows.Scan(&d.ID, &d.Name, &d.Parent, &d.Kind, &d.Sig, &d.File, &d.Doc, &d.Line, &d.End); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (d *Def) full() string {
+	if d.Parent != "" {
+		return d.Parent + "." + d.Name
+	}
+	return d.Name
+}
+
+func (d *Def) loc() string { return d.File + ":" + lineRange(d.Line, d.End) }
+
+func lineRange(a, b int) string {
+	if a == b {
+		return strconv.Itoa(a)
+	}
+	return fmt.Sprintf("%d-%d", a, b)
+}
+
+// Lookup finds definitions by Name, Parent.Name, path:Name or path:line.
+func (x *Index) Lookup(ctx context.Context, s string) ([]Def, error) {
+	file, name, hasFile := cutLast(strings.ReplaceAll(s, "::", "."), ":")
+	if !hasFile {
+		file, name = "", file
+	}
+	if line, err := strconv.Atoi(name); err == nil && hasFile {
+		ds, err := x.defs(ctx, "WHERE (f.path=? OR f.path LIKE ?) AND d.doc<=? AND d.end>=? ORDER BY f.path=? DESC, length(f.path), f.path, d.end-d.line",
+			file, "%/"+file, line, line, file)
+		// The innermost definition of each file; the exact path hides the others.
+		var out []Def
+		for _, d := range ds {
+			if len(out) == 0 || out[0].File != file && out[len(out)-1].File != d.File {
+				out = append(out, d)
+			}
+		}
+		return out, err
+	}
+	parent, base, ok := cutLast(name, ".")
+	if !ok {
+		parent, base = "", parent
+	}
+	return x.defs(ctx, `WHERE d.name=? AND (?='' OR d.parent=? OR d.parent LIKE ?) AND (?='' OR f.path LIKE ?)
+		ORDER BY d.kind='file', d.kind='variable', f.path LIKE '%test%', d.line=d.end, length(f.path), f.path, d.line LIMIT 200`,
+		base, parent, parent, "%."+parent, file, "%"+file+"%")
+}
+
+func cutLast(s, sep string) (string, string, bool) {
+	if i := strings.LastIndex(s, sep); i > 0 && i < len(s)-1 {
+		return s[:i], s[i+1:], true
+	}
+	return s, "", false
+}
+
+// Run answers one question, such as ["show", "Open"]. Args can hold -n LIMIT.
+func (x *Index) Run(ctx context.Context, w io.Writer, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("no command. Use:\n%s", Usage)
+	}
+	fl := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	fl.SetOutput(io.Discard)
+	n := fl.Int("n", 0, "maximum number of results")
+	var pos []string
+	for rest := args[1:]; ; { // flags can stand before or after the words
+		if err := fl.Parse(rest); err != nil {
+			if strings.HasPrefix(strings.Join(rest, " "), "-file:") || strings.Contains(err.Error(), "not defined") {
+				pos, rest = append(pos, rest[len(rest)-len(fl.Args())-1]), fl.Args() // a search term such as -file:test
+				continue
+			}
+			return err
+		}
+		if fl.NArg() == 0 {
+			break
+		}
+		pos, rest = append(pos, fl.Arg(0)), fl.Args()[1:]
+	}
+	if len(pos) == 0 {
+		return fmt.Errorf("%s needs an argument. Use:\n%s", args[0], Usage)
+	}
+	limit := func(d int) int {
+		if *n > 0 {
+			return *n
+		}
+		return d
+	}
+	switch args[0] {
+	case "s", "search":
+		return x.search(ctx, w, strings.Join(pos, " "), limit(30))
+	case "find":
+		return x.find(ctx, w, strings.Join(pos, " "), limit(8))
+	}
+	for i, p := range pos {
+		if i > 0 {
+			fmt.Fprintln(w)
+		}
+		var err error
+		switch args[0] {
+		case "show":
+			err = x.show(ctx, w, p, limit(3))
+		case "refs":
+			err = x.refs(ctx, w, p, limit(60))
+		case "calls":
+			err = x.calls(ctx, w, p, limit(40))
+		default:
+			return fmt.Errorf("unknown command %q. Use:\n%s", args[0], Usage)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func more(w io.Writer, shown, total int) {
+	if total > shown {
+		fmt.Fprintf(w, "(%d of %d shown; use -n %d for more)\n", shown, total, min(total, shown*4))
+	}
+}
+
+func (x *Index) search(ctx context.Context, w io.Writer, q string, n int) error {
+	hits, err := x.Text(ctx, q)
+	if err != nil {
+		return err
+	}
+	if len(hits) == 0 {
+		fmt.Fprintln(w, "no match [text]"+x.Note(ctx))
+		return nil
+	}
+	last := ""
+	for _, h := range hits[:min(n, len(hits))] {
+		if h.Path != last {
+			fmt.Fprintln(w, h.Path)
+			last = h.Path
+		}
+		if h.Line > 0 {
+			fmt.Fprintf(w, "  %d %s\n", h.Line, short(h.Text))
+		}
+	}
+	more(w, n, len(hits))
+	return nil
+}
+
+func short(s string) string {
+	if r := []rune(s); len(r) > 160 {
+		return string(r[:157]) + "..."
+	}
+	return s
+}
+
+var stopWords = strings.Fields("a an the of to for and or in on is it its by with from that this be as at when if are into where how what does do which")
+
+func (x *Index) find(ctx context.Context, w io.Writer, q string, n int) error {
+	ds, err := x.Find(ctx, q, n)
+	if err != nil {
+		return err
+	}
+	if len(ds) == 0 {
+		fmt.Fprintln(w, "no match"+x.Note(ctx))
+	}
+	for _, d := range ds {
+		fmt.Fprintf(w, "%s %s\n", d.loc(), d.Sig)
+	}
+	return nil
+}
+
+// Find ranks definitions with BM25 over the split words of names, paths, comments and code.
+func (x *Index) Find(ctx context.Context, q string, n int) ([]Def, error) {
+	var terms []string
+	for _, t := range strings.Fields(split(q)) {
+		if !slices.Contains(stopWords, t) {
+			terms = append(terms, `"`+t+`"`)
+		}
+	}
+	if len(terms) == 0 {
+		return nil, nil
+	}
+	// Tests repeat the words of the code they test, so they rank lower unless the question is about tests.
+	weight := 0.6
+	if slices.Contains(terms, `"test"`) || slices.Contains(terms, `"tests"`) {
+		weight = 1
+	}
+	return x.defs(ctx, `JOIN (SELECT rowid, bm25(ft,5,2,1) AS s FROM ft WHERE ft MATCH ? ORDER BY s LIMIT ?) r ON r.rowid=d.id
+		ORDER BY r.s * CASE WHEN f.path LIKE '%test%' THEN ? ELSE 1 END LIMIT ?`, strings.Join(terms, " OR "), n*5+20, weight, n)
+}
+
+func (x *Index) lines(file string) []string {
+	b, err := os.ReadFile(x.path(file))
+	if err != nil {
+		return nil
+	}
+	return strings.Split(string(b), "\n")
+}
+
+func cut(ls []string, from, to int) string {
+	from, to = max(1, from), min(to, len(ls))
+	if from > to {
+		return ""
+	}
+	return strings.Join(ls[from-1:to], "\n")
+}
+
+const maxShow = 400
+
+func (x *Index) show(ctx context.Context, w io.Writer, name string, n int) error {
+	if ds, err := x.defs(ctx, "WHERE f.path=? ORDER BY d.line, d.end DESC", strings.TrimPrefix(name, "./")); err != nil {
+		return err
+	} else if len(ds) > 0 {
+		return outline(w, ds)
+	}
+	ds, err := x.Lookup(ctx, name)
+	if err != nil {
+		return err
+	}
+	if len(ds) == 0 {
+		return x.missing(ctx, w, name)
+	}
+	for i, d := range ds[:min(n, len(ds))] {
+		if i > 0 {
+			fmt.Fprintln(w)
+		}
+		end := min(d.End, d.Doc+maxShow-1)
+		from := ""
+		if d.Doc < d.Line {
+			from = fmt.Sprintf(" (text from line %d)", d.Doc)
+		}
+		fmt.Fprintf(w, "%s %s %s%s\n%s\n", d.loc(), d.Kind, d.full(), from, cut(x.lines(d.File), d.Doc, end))
+		if end < d.End {
+			fmt.Fprintf(w, "(cut at line %d of %d)\n", end, d.End)
+		}
+	}
+	for i, d := range ds[min(n, len(ds)):] {
+		if i == 0 {
+			fmt.Fprintf(w, "\n%d more with this name:\n", len(ds)-n)
+		}
+		if i == 10 {
+			fmt.Fprintln(w, "  ...")
+			break
+		}
+		fmt.Fprintf(w, "  %s %s\n", d.loc(), d.full())
+	}
+	return nil
+}
+
+func outline(w io.Writer, ds []Def) error {
+	fmt.Fprintf(w, "%s\n", ds[0].File)
+	var ends []int
+	for _, d := range ds {
+		for len(ends) > 0 && ends[len(ends)-1] < d.Line {
+			ends = ends[:len(ends)-1]
+		}
+		fmt.Fprintf(w, "%s%s %s\n", strings.Repeat("  ", len(ends)+1), lineRange(d.Line, d.End), d.Sig)
+		ends = append(ends, d.End)
+	}
+	return nil
+}
+
+func (x *Index) missing(ctx context.Context, w io.Writer, name string) error {
+	fmt.Fprintf(w, "no definition of %s%s\n", name, x.Note(ctx))
+	_, base, ok := cutLast(name, ":")
+	if !ok {
+		base = name
+	}
+	if ds, err := x.Find(ctx, base, 5); err == nil && len(ds) > 0 {
+		fmt.Fprintln(w, "similar:")
+		for _, d := range ds {
+			fmt.Fprintf(w, "  %s %s\n", d.loc(), d.Sig)
+		}
+	}
+	return nil
+}
+
+// Use is one place that uses a symbol.
+type Use struct {
+	File, In string // In is the definition that holds the use
+	Line     int
+	Def      int64
+	Call     bool
+	Exact    bool
+}
+
+// Uses finds the uses of a name: exact ones in files with SCIP data, name matches in the others.
+func (x *Index) Uses(ctx context.Context, name string) (uses []Use, targets []Def, err error) {
+	if targets, err = x.Lookup(ctx, name); err != nil {
+		return nil, nil, err
+	}
+	base := name
+	if len(targets) > 0 {
+		base = targets[0].Name
+	} else {
+		base = base[strings.LastIndexAny(base, ".:")+1:]
+	}
+	wanted := map[int64]bool{}
+	for _, d := range targets {
+		wanted[d.ID] = true
+	}
+	all, err := x.defs(ctx, "WHERE d.name=?", base)
+	if err != nil {
+		return nil, nil, err
+	}
+	same := map[string][]*Def{}
+	for i := range all {
+		same[base] = append(same[base], &all[i])
+	}
+	symDef, lost, err := symbols(ctx, x.db, same, "WHERE name=?", base)
+	if err != nil {
+		return nil, nil, err
+	}
+	exactAt := map[string]bool{}
+	fallback := map[int64]bool{} // files with a use of a symbol whose definition moved away
+	rows, err := x.db.QueryContext(ctx, `SELECT o.sym, o.file, f.path, o.line, o.def, coalesce(d.name,''), coalesce(d.parent,'') FROM sym s
+		JOIN occ o ON o.sym=s.id JOIN file f ON f.id=o.file LEFT JOIN def d ON d.id=o.def WHERE s.name=?`, base)
+	if err != nil {
+		return nil, nil, err
+	}
+	for rows.Next() {
+		u := Use{Exact: true}
+		var sym, file int64
+		var parent, in string
+		if err := rows.Scan(&sym, &file, &u.File, &u.Line, &u.Def, &in, &parent); err != nil {
+			return nil, nil, err
+		}
+		if lost[sym] {
+			fallback[file] = true
+		} else if d := symDef[sym]; len(targets) == 0 || d != nil && wanted[d.ID] {
+			u.In = (&Def{Name: in, Parent: parent}).full()
+			uses = append(uses, u)
+			exactAt[u.File+":"+strconv.Itoa(u.Line)] = true
+		}
+	}
+	if err := firstErr(rows.Err(), rows.Close()); err != nil {
+		return nil, nil, err
+	}
+	// SCIP does not know each name, for example a local name. Then the syntax tree answers for all files.
+	noSCIP := len(uses) == 0 && len(symDef) == 0
+	rows, err = x.db.QueryContext(ctx, `SELECT f.id, f.scip, f.path, r.lines, r.call, r.def, coalesce(d.name,''), coalesce(d.parent,'') FROM name n
+		JOIN ref r ON r.name=n.id JOIN file f ON f.id=r.file LEFT JOIN def d ON d.id=r.def WHERE n.text=?`, base)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var u Use
+		var file int64
+		var exact bool
+		var lines, parent, in string
+		if err := rows.Scan(&file, &exact, &u.File, &lines, &u.Call, &u.Def, &in, &parent); err != nil {
+			return nil, nil, err
+		}
+		if exact && !fallback[file] && !noSCIP {
+			continue
+		}
+		u.In = (&Def{Name: in, Parent: parent}).full()
+		for l := range strings.SplitSeq(lines, ",") {
+			u.Line, _ = strconv.Atoi(l)
+			if !exactAt[u.File+":"+l] {
+				uses = append(uses, u)
+			}
+		}
+	}
+	slices.SortStableFunc(uses, func(a, b Use) int {
+		if c := strings.Compare(a.File, b.File); c != 0 {
+			return c
+		}
+		return a.Line - b.Line
+	})
+	return uses, targets, rows.Err()
+}
+
+func (x *Index) refs(ctx context.Context, w io.Writer, name string, n int) error {
+	uses, targets, err := x.Uses(ctx, name)
+	if err != nil {
+		return err
+	}
+	for i, d := range targets {
+		if i == 5 {
+			fmt.Fprintf(w, "... %d more definitions\n", len(targets)-i)
+			break
+		}
+		fmt.Fprintf(w, "def %s %s\n", d.loc(), d.Sig)
+	}
+	if len(uses) == 0 {
+		word := name[strings.LastIndexAny(name, ".:")+1:]
+		hits, err := x.Text(ctx, `case:yes content:"\\b`+word+`\\b"`)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "no use in the syntax trees; %d lines with this word [text]%s\n", len(hits), x.Note(ctx))
+		for _, h := range hits[:min(n, len(hits))] {
+			fmt.Fprintf(w, "%s:%d %s\n", h.Path, h.Line, short(h.Text))
+		}
+		more(w, n, len(hits))
+		return nil
+	}
+	exact, files := 0, map[string]bool{}
+	for _, u := range uses {
+		files[u.File] = true
+		if u.Exact {
+			exact++
+		}
+	}
+	label := "[syntax]"
+	if exact == len(uses) {
+		label = "[exact]"
+	} else if exact > 0 {
+		label = fmt.Sprintf("[%d exact, others syntax: marked ~]", exact)
+	}
+	if exact == 0 && len(targets) > 1 {
+		label += fmt.Sprintf(" the name has %d definitions; the uses are not separated", len(targets))
+	}
+	fmt.Fprintf(w, "%d uses in %d files %s\n", len(uses), len(files), label)
+	last, in := "", ""
+	var src []string
+	for _, u := range uses[:min(n, len(uses))] {
+		if u.File != last {
+			fmt.Fprintln(w, u.File)
+			last, in, src = u.File, "\x00", x.lines(u.File)
+		}
+		if u.In != in {
+			in = u.In
+			if in == "" {
+				fmt.Fprintln(w, "  (file scope)")
+			} else {
+				fmt.Fprintf(w, "  in %s\n", in)
+			}
+		}
+		mark := ""
+		if exact > 0 && !u.Exact {
+			mark = "~"
+		}
+		fmt.Fprintf(w, "    %s%d %s\n", mark, u.Line, short(strings.TrimSpace(cut(src, u.Line, u.Line))))
+	}
+	more(w, n, len(uses))
+	return nil
+}
+
+func (x *Index) calls(ctx context.Context, w io.Writer, name string, n int) error {
+	ds, err := x.Lookup(ctx, name)
+	if err != nil {
+		return err
+	}
+	ds = slices.DeleteFunc(ds, func(d Def) bool { return d.Kind == "file" })
+	if len(ds) == 0 {
+		return x.missing(ctx, w, name)
+	}
+	for i, d := range ds {
+		if i == 3 {
+			fmt.Fprintf(w, "%d more definitions; use Type.%s or file:%s\n", len(ds)-i, d.Name, d.Name)
+			break
+		}
+		g, err := x.load(ctx, &d)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "%s %s\n", d.loc(), d.Sig)
+		for _, s := range []struct {
+			title  string
+			es     []edge
+			to     bool
+			unsure int
+			hint   string
+		}{{"calls", g.out[d.ID], true, g.unsure[d.ID], ""}, {"called by", g.in[d.ID], false, g.maybe[d.Name], "; see refs " + d.Name}} {
+			fmt.Fprintf(w, "%s %d\n", s.title, len(s.es))
+			for _, e := range s.es[:min(n, len(s.es))] {
+				id := e.from
+				if s.to {
+					id = e.to
+				}
+				o := g.defs[id]
+				fmt.Fprintf(w, "  %s:%d %s [%s]\n", o.File, o.Line, o.full(), e.label())
+			}
+			more(w, n, len(s.es))
+			if s.unsure > 0 {
+				fmt.Fprintf(w, "  + %d calls to a name with several definitions, not resolved%s\n", s.unsure, s.hint)
+			}
+		}
+	}
+	return nil
+}
