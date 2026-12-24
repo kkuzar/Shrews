@@ -261,7 +261,11 @@ func (x *Index) show(ctx context.Context, w io.Writer, name string, n int) error
 			fmt.Fprintln(w)
 		}
 		end := min(d.End, d.Doc+maxShow-1)
-		fmt.Fprintf(w, "%s:%s %s %s\n%s\n", d.File, lineRange(d.Doc, d.End), d.Kind, d.full(), cut(x.lines(d.File), d.Doc, end))
+		from := ""
+		if d.Doc < d.Line {
+			from = fmt.Sprintf(" (text from line %d)", d.Doc)
+		}
+		fmt.Fprintf(w, "%s %s %s%s\n%s\n", d.loc(), d.Kind, d.full(), from, cut(x.lines(d.File), d.Doc, end))
 		if end < d.End {
 			fmt.Fprintf(w, "(cut at line %d of %d)\n", end, d.End)
 		}

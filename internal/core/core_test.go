@@ -107,7 +107,7 @@ func TestQuestions(t *testing.T) {
 	has(t, ask(t, x, "find", "coffee"), "README.md:1-")
 	has(t, ask(t, x, "find", "the of"), "no match")
 
-	has(t, ask(t, x, "show", "store.go:Open"), "store/store.go:3-6 function Open", "// Open reads", "return check(p)")
+	has(t, ask(t, x, "show", "store.go:Open"), "store/store.go:4-6 function Open (text from line 3)\n// Open reads", "// Open reads", "return check(p)")
 	has(t, ask(t, x, "show", "store/store.go:5"), "function Open")
 	has(t, ask(t, x, "show", "Open", "-n", "1"), "1 more with this name")
 	has(t, ask(t, x, "show", "store/store.go"), "  4-6 func Open", "  8 func check")
