@@ -1,11 +1,9 @@
 package core
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -13,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/bmatcuk/doublestar/v4"
 )
@@ -191,10 +190,28 @@ func covers(rs []rule, file string) bool {
 
 type lister struct {
 	x        *Index
-	files    map[string]fileInfo
 	in, out  [][]rule // a file must match each list in `in`, and no list in `out`
 	max      int64
+	wg       sync.WaitGroup
+	slots    chan struct{}
+	mu       sync.Mutex // for the fields below and the messages
+	files    map[string]fileInfo
 	tooLarge int
+}
+
+// do starts a task. On large repositories the disk check is most of the time of a question, so 8 tasks share it.
+func (l *lister) do(f func()) {
+	l.wg.Go(func() {
+		l.slots <- struct{}{}
+		defer func() { <-l.slots }()
+		f()
+	})
+}
+
+func (l *lister) log(format string, a ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.x.Log(format, a...)
 }
 
 // list returns the files to index: all files that Git does not ignore, limited by the scope.
@@ -203,7 +220,7 @@ func (x *Index) list(ctx context.Context) (*lister, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &lister{x: x, files: map[string]fileInfo{}, max: conf.MaxSize}
+	l := &lister{x: x, files: map[string]fileInfo{}, max: conf.MaxSize, slots: make(chan struct{}, 8)}
 	for _, s := range []Scope{conf, flags} {
 		in, err := compile("", s.Include)
 		if err != nil {
@@ -218,101 +235,89 @@ func (x *Index) list(ctx context.Context) (*lister, error) {
 		}
 		l.out = append(l.out, out)
 	}
-	return l, l.repo(ctx, "")
+	l.do(func() { l.repo(ctx, "") })
+	l.wg.Wait()
+	return l, ctx.Err()
 }
 
-func (l *lister) add(ctx context.Context, rel string) error {
+func (l *lister) add(ctx context.Context, rel string) {
 	if strings.HasPrefix(rel, dirName+"/") {
-		return nil
+		return
 	}
 	for _, rs := range l.in {
 		if !covers(rs, rel) {
-			return nil
+			return
 		}
 	}
 	for _, rs := range l.out {
 		if covers(rs, rel) {
-			return nil
+			return
 		}
 	}
 	st, err := os.Lstat(l.x.path(rel))
 	if err != nil {
-		return nil // deleted, but still in the Git index
+		return // deleted, but still in the Git index
 	}
 	if st.IsDir() { // a submodule, or a repository inside this one
-		return l.repo(ctx, rel)
+		l.do(func() { l.repo(ctx, rel) })
 	}
-	if st.Mode().IsRegular() {
-		if st.Size() > l.max {
-			l.tooLarge++
-			return nil
-		}
-		l.files[rel] = fileInfo{path: rel, size: st.Size(), mtime: st.ModTime().UnixNano()}
+	if !st.Mode().IsRegular() {
+		return
 	}
-	return nil
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if st.Size() > l.max {
+		l.tooLarge++
+		return
+	}
+	l.files[rel] = fileInfo{path: rel, size: st.Size(), mtime: st.ModTime().UnixNano()}
 }
 
 // repo lists one folder. In a Git repository, Git decides what is ignored.
-func (l *lister) repo(ctx context.Context, dir string) error {
+func (l *lister) repo(ctx context.Context, dir string) {
 	root := l.x.path(dir)
 	if !fileExists(filepath.Join(root, ".git")) {
-		return l.walk(ctx, dir)
+		l.walk(ctx, dir, nil)
+		return
 	}
 	out, err := exec.CommandContext(ctx, "git", "-C", root, "ls-files", "-z", "-co", "--exclude-standard").Output()
 	if err != nil {
-		l.x.Log("git ls-files failed in %s (%v); reading the folders directly", root, err)
-		return l.walk(ctx, dir)
+		l.log("git ls-files failed in %s (%v); reading the folders directly", root, err)
+		l.walk(ctx, dir, nil)
+		return
 	}
-	for f := range strings.SplitSeq(string(out), "\x00") {
-		if f != "" {
-			if err := l.add(ctx, path.Join(dir, f)); err != nil {
-				return err
+	for part := range slices.Chunk(strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), 512) {
+		l.do(func() {
+			for _, f := range part {
+				if f != "" && ctx.Err() == nil {
+					l.add(ctx, path.Join(dir, f))
+				}
 			}
-		}
+		})
 	}
-	return nil
 }
 
 var skipDirs = map[string]bool{".git": true, ".hg": true, ".svn": true, dirName: true, "node_modules": true, ".venv": true, "__pycache__": true}
 
-// walk is for folders without Git. It reads the .gitignore files itself.
-func (l *lister) walk(ctx context.Context, dir string) error {
-	inDir := map[string][]rule{} // rules of a folder and of the folders above it
-	return filepath.WalkDir(l.x.path(dir), func(p string, d fs.DirEntry, err error) error {
+// walk is for folders without Git. It reads the .gitignore files itself; rules come from the folders above.
+func (l *lister) walk(ctx context.Context, dir string, rules []rule) {
+	es, _ := os.ReadDir(l.x.path(dir)) // an unreadable folder must not stop the index
+	if b, err := os.ReadFile(filepath.Join(l.x.path(dir), ".gitignore")); err == nil {
+		more, err := compile(dir, strings.Split(string(b), "\n"))
 		if err != nil {
-			return nil // an unreadable folder must not stop the index
+			l.log("%s/.gitignore: %v", dir, err)
 		}
-		rel, err := filepath.Rel(l.x.Root, p)
-		if err != nil {
-			return err
+		rules = append(slices.Clip(rules), more...)
+	}
+	for _, e := range es {
+		rel := path.Join(dir, e.Name())
+		if ctx.Err() != nil || match(rules, rel, e.IsDir()) || e.IsDir() && skipDirs[e.Name()] {
+			continue
 		}
-		rel = filepath.ToSlash(rel)
-		rules := inDir[path.Dir(rel)]
-		if match(rules, rel, d.IsDir()) || d.IsDir() && skipDirs[d.Name()] {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
+		if e.IsDir() {
+			l.do(func() { l.walk(ctx, rel, rules) })
+		} else {
+			l.add(ctx, rel)
 		}
-		if !d.IsDir() {
-			return l.add(ctx, rel)
-		}
-		if f, err := os.Open(filepath.Join(p, ".gitignore")); err == nil {
-			var lines []string
-			for sc := bufio.NewScanner(f); sc.Scan(); {
-				lines = append(lines, sc.Text())
-			}
-			_ = f.Close()
-			if rel == "." {
-				rel = ""
-			}
-			more, err := compile(rel, lines)
-			if err != nil {
-				l.x.Log("%s: %v", p, err)
-			}
-			rules = append(slices.Clip(rules), more...)
-		}
-		inDir[path.Clean(filepath.ToSlash(rel))] = rules
-		return ctx.Err()
-	})
+	}
 }
