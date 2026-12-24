@@ -1,0 +1,262 @@
+package core
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/scip-code/scip/bindings/go/scip"
+)
+
+// Indexer is an external program that writes a SCIP index.
+type Indexer struct {
+	Name    string
+	Langs   []string
+	Needs   string // a file that must be in the root
+	Args    func(out string) []string
+	Install string
+}
+
+// Indexers are the programs that `shrews scip` can start. All other SCIP files can be imported.
+var Indexers = []Indexer{
+	{"scip-go", []string{"go"}, "go.mod", func(o string) []string { return []string{"index", "--output", o} }, "go install github.com/scip-code/scip-go/cmd/scip-go@latest"},
+	{"scip-typescript", []string{"typescript", "tsx"}, "tsconfig.json", func(o string) []string { return []string{"index", "--output", o} }, "npm install -g @sourcegraph/scip-typescript"},
+	{"scip-python", []string{"python"}, "", func(o string) []string {
+		return []string{"index", ".", "--project-name", "project", "--project-version", "0", "--output", o}
+	}, "npm install -g @sourcegraph/scip-python"},
+	{"rust-analyzer", []string{"rust"}, "Cargo.toml", func(o string) []string { return []string{"scip", ".", "--output", o} }, "rustup component add rust-analyzer"},
+	{"scip-clang", []string{"c", "cpp"}, "compile_commands.json", func(o string) []string {
+		return []string{"--compdb-path=compile_commands.json", "--index-output-path=" + o}
+	}, "https://github.com/sourcegraph/scip-clang/releases"},
+}
+
+// RunIndexers starts each installed indexer that fits the repository, then imports the results.
+// The indexers can run build tools of the project, so this is never automatic.
+func (x *Index) RunIndexers(ctx context.Context) error {
+	dir := filepath.Join(x.Root, dirName, "scip")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for _, in := range Indexers {
+		var n int
+		for _, l := range in.Langs {
+			var c int
+			if err := x.db.QueryRowContext(ctx, "SELECT count(*) FROM file WHERE lang=?", l).Scan(&c); err != nil {
+				return err
+			}
+			n += c
+		}
+		if n == 0 {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(x.Root, in.Needs)); err != nil {
+			x.Log("%s: skipped, there is no %s in the root", in.Name, in.Needs)
+			continue
+		}
+		bin, err := exec.LookPath(in.Name)
+		if err != nil {
+			x.Log("%s: not installed (%d files). Install: %s", in.Name, n, in.Install)
+			continue
+		}
+		x.Log("%s: running for %d files", in.Name, n)
+		out := filepath.Join(dir, in.Name+".scip")
+		cmd := exec.CommandContext(ctx, bin, in.Args(out+".tmp")...)
+		cmd.Dir = x.Root
+		if msg, err := cmd.CombinedOutput(); err != nil {
+			x.Log("%s failed: %v\n%s", in.Name, err, tail(string(msg), 1500))
+			continue
+		}
+		if err := os.Rename(out+".tmp", out); err != nil {
+			return err
+		}
+	}
+	found, _ := filepath.Glob(filepath.Join(dir, "*.scip"))
+	if root := filepath.Join(x.Root, "index.scip"); fileExists(root) {
+		found = append(found, root)
+	}
+	if len(found) == 0 {
+		return fmt.Errorf("no SCIP data. Answers stay [syntax]. Install an indexer from the list above, or put index.scip in %s", x.Root)
+	}
+	return x.ImportSCIP(ctx, found...)
+}
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func tail(s string, n int) string { return s[max(0, len(s)-n):] }
+
+// ImportSCIP replaces the exact data with the content of SCIP files.
+// It skips documents that changed after the SCIP file was made: their line numbers are wrong.
+func (x *Index) ImportSCIP(ctx context.Context, paths ...string) error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	tx, err := x.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck // no effect after a commit
+	if _, err := tx.Exec("DELETE FROM occ; DELETE FROM sym; UPDATE file SET scip=0; INSERT INTO meta VALUES('gen',1) ON CONFLICT(k) DO UPDATE SET v=v+1"); err != nil {
+		return err
+	}
+	im := &importer{tx: tx, syms: map[string]int64{}, done: map[int64]bool{}}
+	for _, p := range paths {
+		if err := im.file(ctx, x, p); err != nil {
+			return fmt.Errorf("%s: %w", p, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	x.g = nil
+	x.Log("SCIP: %d files, %d symbols, %d stale or unknown files skipped", len(im.done), len(im.syms), im.skipped)
+	return nil
+}
+
+type importer struct {
+	tx      *sql.Tx
+	syms    map[string]int64
+	done    map[int64]bool
+	skipped int
+}
+
+type span struct {
+	id        int64
+	line, end int
+}
+
+func (im *importer) file(ctx context.Context, x *Index, p string) error {
+	f, err := os.Open(p)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	prefix := "" // the indexer can run in a parent folder or a subfolder of the repository
+	v := scip.IndexVisitor{
+		VisitMetadata: func(_ context.Context, m *scip.Metadata) error {
+			if r := strings.TrimPrefix(m.ProjectRoot, "file://"); r != "" {
+				if r, err := filepath.EvalSymlinks(r); err == nil {
+					if rel, err := filepath.Rel(x.Root, r); err == nil && !strings.HasPrefix(rel, "..") && rel != "." {
+						prefix = filepath.ToSlash(rel) + "/"
+					}
+				}
+			}
+			return nil
+		},
+		VisitDocument: func(ctx context.Context, d *scip.Document) error {
+			return im.document(ctx, prefix+filepath.ToSlash(d.RelativePath), d, st.ModTime().UnixNano())
+		},
+	}
+	return v.ParseStreaming(ctx, f)
+}
+
+func (im *importer) document(ctx context.Context, path string, d *scip.Document, made int64) error {
+	var file, mtime int64
+	if im.tx.QueryRowContext(ctx, "SELECT id, mtime FROM file WHERE path=?", path).Scan(&file, &mtime) != nil || mtime > made || im.done[file] {
+		im.skipped++
+		return nil
+	}
+	ranges := 0
+	for _, o := range d.Occurrences {
+		if _, ok := o.SourceRange(); ok {
+			ranges++
+		}
+	}
+	if ranges == 0 { // no usable data: the file keeps its syntax answers
+		im.skipped++
+		return nil
+	}
+	im.done[file] = true
+	defs, err := spans(ctx, im.tx, file)
+	if err != nil {
+		return err
+	}
+	type key struct {
+		sym  int64
+		line int
+	}
+	seen := map[key]bool{}
+	for _, o := range d.Occurrences {
+		if o.Symbol == "" || scip.IsLocalSymbol(o.Symbol) {
+			continue
+		}
+		r, ok := o.SourceRange()
+		if !ok {
+			continue
+		}
+		sym, err := im.symbol(o.Symbol)
+		if err != nil {
+			return err
+		}
+		line := int(r.Start.Line) + 1
+		if scip.SymbolRole_Definition.Matches(o) {
+			if _, err := im.tx.Exec("UPDATE sym SET path=?, line=? WHERE id=?", path, line, sym); err != nil {
+				return err
+			}
+			continue
+		}
+		if k := (key{sym, line}); !seen[k] {
+			seen[k] = true
+			if _, err := im.tx.Exec("INSERT INTO occ VALUES(?,?,?,?)", sym, file, inner(defs, line), line); err != nil {
+				return err
+			}
+		}
+	}
+	_, err = im.tx.Exec("UPDATE file SET scip=1 WHERE id=?", file)
+	return err
+}
+
+func (im *importer) symbol(s string) (int64, error) {
+	if id, ok := im.syms[s]; ok {
+		return id, nil
+	}
+	name := s
+	if p, err := scip.ParseSymbol(s); err == nil && len(p.Descriptors) > 0 {
+		name = p.Descriptors[len(p.Descriptors)-1].Name
+	}
+	r, err := im.tx.Exec("INSERT INTO sym(symbol,name) VALUES(?,?)", s, name)
+	if err != nil {
+		return 0, err
+	}
+	im.syms[s], err = r.LastInsertId()
+	return im.syms[s], err
+}
+
+type querier interface {
+	QueryContext(ctx context.Context, q string, a ...any) (*sql.Rows, error)
+}
+
+func spans(ctx context.Context, q querier, file int64) ([]span, error) {
+	rows, err := q.QueryContext(ctx, "SELECT id, line, end FROM def WHERE file=? AND kind<>'file' ORDER BY line, end DESC", file)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []span
+	for rows.Next() {
+		var s span
+		if err := rows.Scan(&s.id, &s.line, &s.end); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// inner returns the innermost definition that holds the line, or 0.
+func inner(defs []span, line int) int64 {
+	i, _ := slices.BinarySearchFunc(defs, line+1, func(s span, l int) int { return s.line - l })
+	for i--; i >= 0; i-- {
+		if defs[i].end >= line {
+			return defs[i].id
+		}
+	}
+	return 0
+}

@@ -1,0 +1,6 @@
+/bin/
+/dist/
+/site/demo.html
+.shrews/
+coverage.out
+.DS_Store
