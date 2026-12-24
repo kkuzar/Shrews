@@ -34,7 +34,8 @@ import (
 type Def struct {
 	ID                            int64
 	Name, Parent, Kind, Sig, File string
-	Doc, Line, End                int
+	Doc, Line, End                int // first line with its comment, line of the name, last line
+	start                         int // first line without its comment
 	startByte, endByte, bodyFrom  int
 }
 
@@ -260,8 +261,12 @@ func (w *walker) walk(n *ts.Node, parent int, impl string, depth int) {
 			text = "init"
 		}
 		if text != "" {
-			d := Def{Name: text, Kind: k, Line: int(n.StartPoint().Row) + 1, End: endLine(n), startByte: int(n.StartByte()), endByte: int(n.EndByte())}
+			d := Def{Name: text, Kind: k, start: int(n.StartPoint().Row) + 1, End: endLine(n), startByte: int(n.StartByte()), endByte: int(n.EndByte())}
+			d.Line = d.start
 			if name != nil {
+				if k == "function" || k == "method" { // C style puts the type on the line above the name
+					d.Line = int(name.StartPoint().Row) + 1
+				}
 				w.skip[name.StartByte()] = true
 				d.Parent = w.owner(n, name, parent, impl)
 			}
@@ -395,8 +400,8 @@ func addDocs(defs []Def, src []byte) {
 	lines := strings.Split(string(src), "\n")
 	for i := range defs {
 		d := &defs[i]
-		d.Doc = d.Line
-		for d.Doc > 1 && d.Line-d.Doc < 60 && commentLine.MatchString(lines[d.Doc-2]) {
+		d.Doc = d.start
+		for d.Doc > 1 && d.start-d.Doc < 60 && commentLine.MatchString(lines[d.Doc-2]) {
 			d.Doc--
 		}
 	}
@@ -432,7 +437,7 @@ func parseAsm(src []byte) (defs []Def, refs []Ref) {
 		}
 		if name != "" && (exp || !explicit) {
 			closeDef(i, off)
-			defs = append(defs, Def{Name: name, Kind: kind, Sig: clip(l, false), Line: i + 1, startByte: off, bodyFrom: off + len(l)})
+			defs = append(defs, Def{Name: name, Kind: kind, Sig: clip(l, false), Line: i + 1, start: i + 1, startByte: off, bodyFrom: off + len(l)})
 			cur, explicit = len(defs)-1, exp
 		} else if asmEnd.MatchString(l) {
 			closeDef(i+1, off+len(l))

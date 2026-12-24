@@ -523,7 +523,7 @@ func (w *writer) intern(s string) (int64, error) {
 // blockText is the comment above the definition plus the first part of its text.
 func blockText(src []byte, d Def) string {
 	from := d.startByte
-	for n := d.Line - d.Doc; n >= 0 && from > 0; from-- {
+	for n := d.start - d.Doc; n >= 0 && from > 0; from-- {
 		if src[from-1] == '\n' {
 			if n--; n < 0 {
 				break

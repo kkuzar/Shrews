@@ -89,6 +89,16 @@ func TestParseBrokenInput(t *testing.T) {
 	}
 }
 
+func TestNameLine(t *testing.T) {
+	defs, _, err := parse("c", []byte("// doc\nstatic int\nadd(int a)\n{\n\treturn a;\n}\n"))
+	if err != nil || len(defs) != 1 {
+		t.Fatal(defs, err)
+	}
+	if d := defs[0]; d.Doc != 1 || d.Line != 3 || d.End != 6 {
+		t.Errorf("%+v", d)
+	}
+}
+
 func TestDeepNesting(t *testing.T) {
 	n := 300_000
 	if _, _, err := parse("javascript", []byte("x = "+strings.Repeat("[", n)+strings.Repeat("]", n))); err == nil {
