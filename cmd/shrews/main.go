@@ -1,0 +1,252 @@
+// Command shrews indexes a code repository and answers short questions about it.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/kkuzar/Shrews/internal/core"
+	"github.com/kkuzar/Shrews/internal/ui"
+)
+
+var version = "" // the release build sets it
+
+const help = `shrews: small, exact answers about code, for AI agents and people
+
+Usage: shrews [-C DIR] COMMAND
+
+Questions (the first one makes the index; changed files are always read again)
+%s
+
+Index
+index             make or update the index in .shrews/
+scip [FILE...]    run the installed SCIP indexers, or import SCIP files, for [exact] answers
+status            show what the index holds
+
+View and connect
+graph [FOCUS]     open the relationship view. -level dir|file|symbol -depth N -limit N -addr HOST:PORT
+                  -html FILE writes one page to share, -json writes the data, -no-open does not start a browser
+mcp               run an MCP server on stdin and stdout
+agents            print the instructions to put in CLAUDE.md or AGENTS.md
+version
+
+`
+
+const agents = `## Code search: shrews
+
+Use ` + "`shrews`" + ` before grep, find or reading full files. It returns small, current answers.
+
+` + "```" + `
+%s
+` + "```" + `
+
+- Know the name: ` + "`shrews show NAME`" + `. Do not open the file.
+- Do not know the name: ` + "`shrews find WORDS`" + `, then ` + "`show`" + `.
+- Before you change a function: ` + "`shrews refs NAME`" + `.
+- Give several names in one call: ` + "`shrews show A B C`" + `.
+- %s
+`
+
+func main() {
+	slog.SetDefault(slog.New(slog.DiscardHandler)) // Zoekt reports each shard
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "shrews:", err)
+		stop()
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) error {
+	dir := "."
+	if len(args) >= 2 && args[0] == "-C" {
+		dir, args = args[1], args[2:]
+	}
+	cmd := "help"
+	if len(args) > 0 {
+		cmd, args = args[0], args[1:]
+	}
+	switch cmd {
+	case "help", "-h", "--help":
+		fmt.Fprintf(out, help, core.Usage)
+		return nil
+	case "version", "-v", "--version":
+		fmt.Fprintln(out, "shrews", versionText())
+		return nil
+	case "agents":
+		fmt.Fprintf(out, agents, "shrews "+strings.ReplaceAll(core.Usage, "\n", "\nshrews "), core.Labels)
+		return nil
+	case "s", "search", "find", "show", "refs", "calls", "index", "scip", "status", "graph", "mcp":
+	default:
+		return fmt.Errorf("unknown command %q; see `shrews help`", cmd)
+	}
+	root, err := core.FindRoot(dir)
+	if err != nil {
+		return err
+	}
+	x, err := core.Open(root)
+	if err != nil {
+		return err
+	}
+	defer x.Close()
+	x.Log = func(f string, a ...any) { fmt.Fprintf(log, "shrews: "+f+"\n", a...) }
+	if cmd == "mcp" {
+		return serveMCP(ctx, x, in, out)
+	}
+	t := time.Now()
+	st, err := x.Update(ctx, cmd == "index" || cmd == "scip")
+	if err != nil {
+		return err
+	}
+	switch cmd {
+	case "index":
+		fmt.Fprintf(out, "%d files: %d updated, %d removed, %d not parsed, in %s\n", st.Files, st.Updated, st.Removed, st.Failed, time.Since(t).Round(time.Millisecond))
+		return nil
+	case "scip":
+		if len(args) > 0 {
+			return x.ImportSCIP(ctx, args...)
+		}
+		return x.RunIndexers(ctx)
+	case "status":
+		s, err := x.Status(ctx)
+		fmt.Fprint(out, s)
+		return err
+	case "graph":
+		return graph(ctx, x, args, out)
+	}
+	return x.Run(ctx, out, append([]string{cmd}, args...))
+}
+
+func versionText() string {
+	if version != "" {
+		return version
+	}
+	if b, ok := debug.ReadBuildInfo(); ok {
+		return b.Main.Version
+	}
+	return "unknown"
+}
+
+func graph(ctx context.Context, x *core.Index, args []string, out io.Writer) error {
+	f := flag.NewFlagSet("graph", flag.ContinueOnError)
+	level := f.String("level", "", "dir, file or symbol")
+	depth := f.Int("depth", 1, "steps around the focus")
+	limit := f.Int("limit", 300, "maximum number of nodes")
+	html := f.String("html", "", "write one page to this file")
+	asJSON := f.Bool("json", false, "write the data")
+	addr := f.String("addr", "127.0.0.1:0", "address of the local server")
+	noOpen := f.Bool("no-open", false, "do not start a browser")
+	if err := f.Parse(args); err != nil {
+		return err
+	}
+	focus := f.Arg(0)
+	if f.NArg() > 1 { // flags after the focus
+		if err := f.Parse(f.Args()[1:]); err != nil {
+			return err
+		}
+	}
+	if *level == "" {
+		if *level = "dir"; focus != "" {
+			*level = "symbol"
+		}
+	}
+	if *html != "" || *asJSON {
+		g, err := x.Graph(ctx, *level, focus, *depth, *limit)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return json.NewEncoder(out).Encode(g)
+		}
+		page, err := ui.Export(g)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s: %d nodes, %d edges\n", *html, len(g.Nodes), len(g.Edges))
+		return os.WriteFile(*html, []byte(page), 0o644)
+	}
+	l, err := net.Listen("tcp", *addr)
+	if err != nil {
+		return err
+	}
+	if !l.Addr().(*net.TCPAddr).IP.IsLoopback() {
+		_ = l.Close()
+		return errors.New("the view shows source code without a password, so -addr must be a loopback address")
+	}
+	url := fmt.Sprintf("http://%s/#level=%s&focus=%s", l.Addr(), *level, focus)
+	fmt.Fprintf(out, "%s\nPress Ctrl+C to stop.\n", url)
+	if !*noOpen {
+		openBrowser(url)
+	}
+	srv := &http.Server{Handler: ui.Handler(x), ReadHeaderTimeout: 10 * time.Second}
+	go func() { <-ctx.Done(); _ = srv.Close() }()
+	if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func openBrowser(url string) {
+	name, args := "xdg-open", []string{url}
+	switch runtime.GOOS {
+	case "darwin":
+		name = "open"
+	case "windows":
+		name, args = "rundll32", []string{"url.dll,FileProtocolHandler", url}
+	}
+	_ = exec.Command(name, args...).Start() // the URL is on the screen if this fails
+}
+
+type question struct {
+	Q []string `json:"q" jsonschema:"one or more questions, for example [\"show Store.Open\", \"refs Close -n 20\"]"`
+}
+
+// serveMCP has one tool with a list of questions: a short description and few round trips.
+func serveMCP(ctx context.Context, x *core.Index, in io.Reader, out io.Writer) error {
+	s := mcp.NewServer(&mcp.Implementation{Name: "shrews", Version: versionText()}, &mcp.ServerOptions{
+		Instructions: "Use the shrews tool before grep or reading full files in " + filepath.Base(x.Root) + ". Put several questions in one call.",
+	})
+	no := false
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "shrews",
+		Description: "Ask about the code of this repository. Each question is one command:\n" + core.Usage + "\nAdd -n N to change the number of results. " + core.Labels,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, a question) (*mcp.CallToolResult, any, error) {
+		if _, err := x.Update(ctx, false); err != nil {
+			return nil, nil, err
+		}
+		var b strings.Builder
+		for _, q := range a.Q {
+			if len(a.Q) > 1 {
+				fmt.Fprintf(&b, "## %s\n", q)
+			}
+			if err := x.Run(ctx, &b, strings.Fields(q)); err != nil {
+				fmt.Fprintf(&b, "error: %v\n", err)
+			}
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: b.String()}}}, nil, nil
+	})
+	return s.Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopCloser{out}})
+}
+
+type nopCloser struct{ io.Writer }
+
+func (nopCloser) Close() error { return nil }
