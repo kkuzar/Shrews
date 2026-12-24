@@ -258,6 +258,16 @@ func TestExactAfterEdits(t *testing.T) {
 	update(t, x, false)
 	check("lines moved")
 
+	// The same content with a new time keeps the exact data.
+	write(t, x.Root, "m/b.go", moved)
+	if st := update(t, x, false); st.Updated != 0 {
+		t.Errorf("same content read again: %+v", st)
+	}
+	a, _ := os.ReadFile(filepath.Join(x.Root, "m/a.go"))
+	write(t, x.Root, "m/a.go", string(a))
+	update(t, x, false)
+	check("touched")
+
 	// The definitions go to a new file: the uses must stay visible, as syntax data.
 	if err := os.Rename(filepath.Join(x.Root, "m/b.go"), filepath.Join(x.Root, "m/c.go")); err != nil {
 		t.Fatal(err)

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io/fs"
 	"maps"
 	"net/url"
@@ -36,7 +37,7 @@ const (
 // zok = 1: the Zoekt shards hold this version of the file. scip = 1: the SCIP data is for this version.
 const schema = `
 CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);
-CREATE TABLE file(id INTEGER PRIMARY KEY, path TEXT UNIQUE, lang TEXT, size INT, mtime INT, zok INT DEFAULT 0, scip INT DEFAULT 0, err TEXT DEFAULT '');
+CREATE TABLE file(id INTEGER PRIMARY KEY, path TEXT UNIQUE, lang TEXT, size INT, mtime INT, hash INT, zok INT DEFAULT 0, scip INT DEFAULT 0, err TEXT DEFAULT '');
 CREATE TABLE name(id INTEGER PRIMARY KEY, text TEXT UNIQUE);
 CREATE TABLE def(id INTEGER PRIMARY KEY AUTOINCREMENT, file INT, name TEXT, parent TEXT, kind TEXT, doc INT, line INT, end INT, sig TEXT);
 CREATE TABLE ref(name INT, file INT, def INT, call INT, lines TEXT);
@@ -193,6 +194,7 @@ type fileInfo struct {
 	id          int64
 	path        string
 	size, mtime int64
+	hash        int64 // of the content
 	zok         bool // the text shards hold this version
 }
 
@@ -214,6 +216,7 @@ func (x *Index) read(f fileInfo) *parsed {
 		p.err = fmt.Errorf(readError+"%w", err)
 		return p
 	}
+	p.hash = hash(src)
 	if len(src) == 0 || isBinary(src) {
 		return p
 	}
@@ -253,6 +256,7 @@ type Stats struct{ Files, Updated, Removed, Failed, TooLarge int }
 type change struct {
 	todo map[string]fileInfo
 	gone []int64
+	same []fileInfo // new time, old content: after `git checkout` and back, for example
 	text bool // the text index must be built again
 }
 
@@ -262,7 +266,7 @@ func (x *Index) diff(ctx context.Context, full bool) (c change, l *lister, err e
 		return c, nil, err
 	}
 	c.todo = maps.Clone(l.files)
-	rows, err := x.db.QueryContext(ctx, "SELECT id, path, size, mtime, zok, err FROM file")
+	rows, err := x.db.QueryContext(ctx, "SELECT id, path, size, mtime, hash, zok, err FROM file")
 	if err != nil {
 		return c, nil, err
 	}
@@ -272,7 +276,7 @@ func (x *Index) diff(ctx context.Context, full bool) (c change, l *lister, err e
 		var f fileInfo
 		var zok int
 		var msg string
-		if err := rows.Scan(&f.id, &f.path, &f.size, &f.mtime, &zok, &msg); err != nil {
+		if err := rows.Scan(&f.id, &f.path, &f.size, &f.mtime, &f.hash, &zok, &msg); err != nil {
 			return c, nil, err
 		}
 		now, ok := l.files[f.path]
@@ -281,6 +285,12 @@ func (x *Index) diff(ctx context.Context, full bool) (c change, l *lister, err e
 			if h, err := os.Open(x.path(f.path)); err == nil {
 				_ = h.Close()
 				same = false
+			}
+		}
+		if ok && !same && msg == "" && now.size == f.size {
+			if src, err := os.ReadFile(x.path(f.path)); err == nil && hash(src) == f.hash {
+				same = true // keep the data, above all the SCIP data
+				c.same = append(c.same, fileInfo{id: f.id, mtime: now.mtime})
 			}
 		}
 		if same {
@@ -307,13 +317,18 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 	if err != nil {
 		return st, err
 	}
-	if len(c.todo)+len(c.gone) > 0 || c.text {
+	if len(c.todo)+len(c.gone)+len(c.same) > 0 || c.text {
 		unlock, err := x.lock(ctx)
 		if err != nil {
 			return st, err
 		}
 		defer unlock()
 		if c, l, err = x.diff(ctx, full); err != nil { // another process can have done the work
+			return st, err
+		}
+	}
+	for _, f := range c.same {
+		if _, err := x.db.ExecContext(ctx, "UPDATE file SET mtime=? WHERE id=?", f.mtime, f.id); err != nil {
 			return st, err
 		}
 	}
@@ -331,6 +346,12 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 		err = x.buildText(ctx)
 	}
 	return st, err
+}
+
+func hash(b []byte) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write(b)
+	return int64(h.Sum64())
 }
 
 const readError = "read: "
@@ -428,7 +449,7 @@ func newWriter(tx *sql.Tx) (*writer, error) {
 		p **sql.Stmt
 		q string
 	}{
-		{&w.file, "INSERT INTO file(path,lang,size,mtime,err) VALUES(?,?,?,?,?)"},
+		{&w.file, "INSERT INTO file(path,lang,size,mtime,hash,err) VALUES(?,?,?,?,?,?)"},
 		{&w.def, "INSERT INTO def(file,name,parent,kind,doc,line,end,sig) VALUES(?,?,?,?,?,?,?,?)"},
 		{&w.ref, "INSERT INTO ref VALUES(?,?,?,?,?)"},
 		{&w.ft, "INSERT INTO ft(rowid,name,path,body) VALUES(?,?,?,?)"},
@@ -470,7 +491,7 @@ func (w *writer) add(p *parsed) error {
 	if p.err != nil {
 		msg = p.err.Error()
 	}
-	r, err := w.file.Exec(p.path, p.lang, p.size, p.mtime, msg)
+	r, err := w.file.Exec(p.path, p.lang, p.size, p.mtime, p.hash, msg)
 	if err != nil {
 		return err
 	}
