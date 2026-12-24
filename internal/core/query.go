@@ -24,7 +24,11 @@ const Labels = `Labels: [exact] = compiler data (SCIP). [syntax] = same name in 
 const defCols = "d.id, d.name, d.parent, d.kind, d.sig, f.path, d.doc, d.line, d.end FROM def d JOIN file f ON f.id=d.file "
 
 func (x *Index) defs(ctx context.Context, where string, a ...any) ([]Def, error) {
-	rows, err := x.db.QueryContext(ctx, "SELECT "+defCols+where, a...)
+	return queryDefs(ctx, x.db, where, a...)
+}
+
+func queryDefs(ctx context.Context, q querier, where string, a ...any) ([]Def, error) {
+	rows, err := q.QueryContext(ctx, "SELECT "+defCols+where, a...)
 	if err != nil {
 		return nil, err
 	}
@@ -63,8 +67,16 @@ func (x *Index) Lookup(ctx context.Context, s string) ([]Def, error) {
 		file, name = "", file
 	}
 	if line, err := strconv.Atoi(name); err == nil && hasFile {
-		ds, err := x.defs(ctx, "WHERE (f.path=? OR f.path LIKE ?) AND d.doc<=? AND d.end>=? ORDER BY d.end-d.line LIMIT 1", file, "%/"+file, line, line)
-		return ds, err
+		ds, err := x.defs(ctx, "WHERE (f.path=? OR f.path LIKE ?) AND d.doc<=? AND d.end>=? ORDER BY f.path=? DESC, length(f.path), f.path, d.end-d.line",
+			file, "%/"+file, line, line, file)
+		// The innermost definition of each file; the exact path hides the others.
+		var out []Def
+		for _, d := range ds {
+			if len(out) == 0 || out[0].File != file && out[len(out)-1].File != d.File {
+				out = append(out, d)
+			}
+		}
+		return out, err
 	}
 	parent, base, ok := cutLast(name, ".")
 	if !ok {
@@ -153,7 +165,7 @@ func (x *Index) search(ctx context.Context, w io.Writer, q string, n int) error 
 		return err
 	}
 	if len(hits) == 0 {
-		fmt.Fprintln(w, "no match [text]")
+		fmt.Fprintln(w, "no match [text]"+x.note(ctx))
 		return nil
 	}
 	last := ""
@@ -185,7 +197,7 @@ func (x *Index) find(ctx context.Context, w io.Writer, q string, n int) error {
 		return err
 	}
 	if len(ds) == 0 {
-		fmt.Fprintln(w, "no match")
+		fmt.Fprintln(w, "no match"+x.note(ctx))
 	}
 	for _, d := range ds {
 		fmt.Fprintf(w, "%s %s\n", d.loc(), d.Sig)
@@ -281,7 +293,7 @@ func outline(w io.Writer, ds []Def) error {
 }
 
 func (x *Index) missing(ctx context.Context, w io.Writer, name string) error {
-	fmt.Fprintf(w, "no definition of %s\n", name)
+	fmt.Fprintf(w, "no definition of %s%s\n", name, x.note(ctx))
 	_, base, ok := cutLast(name, ":")
 	if !ok {
 		base = name
@@ -323,50 +335,64 @@ func (x *Index) Uses(ctx context.Context, name string) (uses []Use, targets []De
 	if err != nil {
 		return nil, nil, err
 	}
-	same := make([]*Def, len(all))
+	same := map[string][]*Def{}
 	for i := range all {
-		same[i] = &all[i]
+		same[base] = append(same[base], &all[i])
 	}
-	rows, err := x.db.QueryContext(ctx, `SELECT s.path, s.line, f.path, o.line, o.def, coalesce(d.name,''), coalesce(d.parent,'') FROM sym s
-		JOIN occ o ON o.sym=s.id JOIN file f ON f.id=o.file LEFT JOIN def d ON d.id=o.def WHERE s.name=? ORDER BY f.path, o.line`, base)
+	symDef, lost, err := symbols(ctx, x.db, same, "WHERE name=?", base)
+	if err != nil {
+		return nil, nil, err
+	}
+	exactAt := map[string]bool{}
+	fallback := map[int64]bool{} // files with a use of a symbol whose definition moved away
+	rows, err := x.db.QueryContext(ctx, `SELECT o.sym, o.file, f.path, o.line, o.def, coalesce(d.name,''), coalesce(d.parent,'') FROM sym s
+		JOIN occ o ON o.sym=s.id JOIN file f ON f.id=o.file LEFT JOIN def d ON d.id=o.def WHERE s.name=?`, base)
 	if err != nil {
 		return nil, nil, err
 	}
 	for rows.Next() {
-		var u Use
-		var path, parent, in string
-		var line int
-		if err := rows.Scan(&path, &line, &u.File, &u.Line, &u.Def, &in, &parent); err != nil {
+		u := Use{Exact: true}
+		var sym, file int64
+		var parent, in string
+		if err := rows.Scan(&sym, &file, &u.File, &u.Line, &u.Def, &in, &parent); err != nil {
 			return nil, nil, err
 		}
-		if d := nearest(same, path, line); len(targets) == 0 || d != nil && wanted[d.ID] {
-			u.In, u.Exact = (&Def{Name: in, Parent: parent}).full(), true
+		if lost[sym] {
+			fallback[file] = true
+		} else if d := symDef[sym]; len(targets) == 0 || d != nil && wanted[d.ID] {
+			u.In = (&Def{Name: in, Parent: parent}).full()
 			uses = append(uses, u)
+			exactAt[u.File+":"+strconv.Itoa(u.Line)] = true
 		}
 	}
 	if err := firstErr(rows.Err(), rows.Close()); err != nil {
 		return nil, nil, err
 	}
-	only := "AND f.scip=0"
-	if len(uses) == 0 {
-		only = "" // SCIP does not know this name, for example a local name
-	}
-	rows, err = x.db.QueryContext(ctx, `SELECT f.path, r.lines, r.call, r.def, coalesce(d.name,''), coalesce(d.parent,'') FROM name n
-		JOIN ref r ON r.name=n.id JOIN file f ON f.id=r.file LEFT JOIN def d ON d.id=r.def WHERE n.text=? `+only+` ORDER BY f.path`, base)
+	// SCIP does not know each name, for example a local name. Then the syntax tree answers for all files.
+	noSCIP := len(uses) == 0 && len(symDef) == 0
+	rows, err = x.db.QueryContext(ctx, `SELECT f.id, f.scip, f.path, r.lines, r.call, r.def, coalesce(d.name,''), coalesce(d.parent,'') FROM name n
+		JOIN ref r ON r.name=n.id JOIN file f ON f.id=r.file LEFT JOIN def d ON d.id=r.def WHERE n.text=?`, base)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var u Use
+		var file int64
+		var exact bool
 		var lines, parent, in string
-		if err := rows.Scan(&u.File, &lines, &u.Call, &u.Def, &in, &parent); err != nil {
+		if err := rows.Scan(&file, &exact, &u.File, &lines, &u.Call, &u.Def, &in, &parent); err != nil {
 			return nil, nil, err
 		}
+		if exact && !fallback[file] && !noSCIP {
+			continue
+		}
 		u.In = (&Def{Name: in, Parent: parent}).full()
-		for _, l := range strings.Split(lines, ",") {
+		for l := range strings.SplitSeq(lines, ",") {
 			u.Line, _ = strconv.Atoi(l)
-			uses = append(uses, u)
+			if !exactAt[u.File+":"+l] {
+				uses = append(uses, u)
+			}
 		}
 	}
 	slices.SortStableFunc(uses, func(a, b Use) int {
@@ -396,7 +422,7 @@ func (x *Index) refs(ctx context.Context, w io.Writer, name string, n int) error
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "no use in the syntax trees; %d lines with this word [text]\n", len(hits))
+		fmt.Fprintf(w, "no use in the syntax trees; %d lines with this word [text]%s\n", len(hits), x.note(ctx))
 		for _, h := range hits[:min(n, len(hits))] {
 			fmt.Fprintf(w, "%s:%d %s\n", h.Path, h.Line, short(h.Text))
 		}
@@ -465,10 +491,12 @@ func (x *Index) calls(ctx context.Context, w io.Writer, name string, n int) erro
 		}
 		fmt.Fprintf(w, "%s %s\n", d.loc(), d.Sig)
 		for _, s := range []struct {
-			title string
-			es    []edge
-			to    bool
-		}{{"calls", g.out[d.ID], true}, {"called by", g.in[d.ID], false}} {
+			title  string
+			es     []edge
+			to     bool
+			unsure int
+			hint   string
+		}{{"calls", g.out[d.ID], true, g.unsure[d.ID], ""}, {"called by", g.in[d.ID], false, g.maybe[d.Name], "; see refs " + d.Name}} {
 			fmt.Fprintf(w, "%s %d\n", s.title, len(s.es))
 			for _, e := range s.es[:min(n, len(s.es))] {
 				id := e.from
@@ -479,6 +507,9 @@ func (x *Index) calls(ctx context.Context, w io.Writer, name string, n int) erro
 				fmt.Fprintf(w, "  %s:%d %s [%s]\n", o.File, o.Line, o.full(), e.label())
 			}
 			more(w, n, len(s.es))
+			if s.unsure > 0 {
+				fmt.Fprintf(w, "  + %d calls to a name with several definitions, not resolved%s\n", s.unsure, s.hint)
+			}
 		}
 	}
 	return nil

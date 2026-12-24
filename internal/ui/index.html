@@ -325,7 +325,7 @@ function select(n, center) {
   }
   neighbours("Callers", n.in_, "a", "var(--used)"); neighbours("Callees", n.out_, "b", "var(--use)"); if (center) reveal(n);
   if (isStatic || G.level !== "symbol") return; const status = el("p", "Loading source…"); side.append(el("h3", "Source"), status);
-  api("api/source?id=" + encodeURIComponent(n.id)).then(r => {
+  api("api/source?" + new URLSearchParams({ id: n.id, file: n.file, name: n.name })).then(r => {
     if (seq !== srcSeq) return; const pre = el("div", null, "mono"); pre.id = "src"; pre.tabIndex = 0;
     const lines = String(r.text || "").replace(/\n$/, "").split("\n");
     lines.slice(0, 500).forEach((t, i) => { const d = el("div"); d.append(el("i", (r.line || 1) + i), document.createTextNode(t)); pre.append(d); });

@@ -36,7 +36,12 @@ Questions (the first one makes the index; changed files are always read again)
 %s
 
 Index
-index             make or update the index in .shrews/
+index             make or update the index in .shrews/. It skips what .gitignore ignores.
+                  -only PATH      index only this folder or pattern (repeat it for more)
+                  -exclude PATH   leave this folder or pattern out (repeat it for more)
+                  -all            forget -only and -exclude. Without flags, the last choice stays.
+                  A .shrewsrc file in the root does the same for the full team. Its lines are:
+                  include src/ | exclude *.gen.go | max-size 5MB
 scip [FILE...]    run the installed SCIP indexers, or import SCIP files, for [exact] answers
 status            show what the index holds
 
@@ -111,6 +116,11 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 	if cmd == "mcp" {
 		return serveMCP(ctx, x, in, out)
 	}
+	if cmd == "index" {
+		if err := setScope(ctx, x, args); err != nil {
+			return err
+		}
+	}
 	t := time.Now()
 	st, err := x.Update(ctx, cmd == "index" || cmd == "scip")
 	if err != nil {
@@ -119,6 +129,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 	switch cmd {
 	case "index":
 		fmt.Fprintf(out, "%d files: %d updated, %d removed, %d not parsed, in %s\n", st.Files, st.Updated, st.Removed, st.Failed, time.Since(t).Round(time.Millisecond))
+		if st.TooLarge > 0 {
+			fmt.Fprintf(out, "%d files are larger than max-size and not in the index; see `shrews help`\n", st.TooLarge)
+		}
 		return nil
 	case "scip":
 		if len(args) > 0 {
@@ -133,6 +146,27 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 		return graph(ctx, x, args, out)
 	}
 	return x.Run(ctx, out, append([]string{cmd}, args...))
+}
+
+type list []string
+
+func (l *list) String() string     { return strings.Join(*l, " ") }
+func (l *list) Set(s string) error { *l = append(*l, s); return nil }
+
+func setScope(ctx context.Context, x *core.Index, args []string) error {
+	var only, exclude list
+	f := flag.NewFlagSet("index", flag.ContinueOnError)
+	f.Var(&only, "only", "index only this folder or pattern")
+	f.Var(&exclude, "exclude", "leave this folder or pattern out")
+	all := f.Bool("all", false, "forget -only and -exclude")
+	if err := f.Parse(args); err != nil {
+		return err
+	}
+	only = append(only, f.Args()...) // `shrews index src lib` is the same as -only src -only lib
+	if len(only)+len(exclude) == 0 && !*all {
+		return nil
+	}
+	return x.SetScope(ctx, core.Scope{Include: only, Exclude: exclude})
 }
 
 func versionText() string {

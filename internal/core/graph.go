@@ -3,6 +3,8 @@ package core
 import (
 	"cmp"
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -34,6 +36,8 @@ type graph struct {
 	lang    map[string]string
 	in, out map[int64][]edge
 	files   []fileEdge
+	unsure  map[int64]int  // definition -> calls it makes to a name with several definitions
+	maybe   map[string]int // name -> such calls
 }
 
 // Node and Edge are the JSON format of the relationship view.
@@ -81,8 +85,8 @@ func family(lang string) string {
 
 // resolve picks the definition that a name in a file most likely means.
 // Same file, then same folder, then the full repository. Several candidates in the closest place
-// give an edge only if exactly one is a member of the same type as the user of the name.
-func resolve(cands []*Def, file, parent string, lang map[string]string, call bool) *Def {
+// give an edge only if exactly one is a member of the same type as the user of the name. If not, several = true.
+func resolve(cands []*Def, file, parent string, lang map[string]string, call bool) (to *Def, several bool) {
 	var near [3][]*Def
 	// A call means a function if there is one. If not, it makes a value of a type.
 	typed := !call || !slices.ContainsFunc(cands, func(d *Def) bool { return !isType(d.Kind) && family(lang[d.File]) == family(lang[file]) })
@@ -100,16 +104,15 @@ func resolve(cands []*Def, file, parent string, lang map[string]string, call boo
 	}
 	for _, ds := range near {
 		if len(ds) > 1 {
-			ds = slices.DeleteFunc(ds, func(d *Def) bool { return parent == "" || d.Parent != parent })
-			if len(ds) != 1 {
-				return nil
+			if ds = slices.DeleteFunc(ds, func(d *Def) bool { return parent == "" || d.Parent != parent }); len(ds) != 1 {
+				return nil, true
 			}
 		}
 		if len(ds) == 1 {
-			return ds[0]
+			return ds[0], false
 		}
 	}
-	return nil
+	return nil, false
 }
 
 // graph loads all edges. It stays in memory until the index changes.
@@ -121,8 +124,14 @@ func (x *Index) graph(ctx context.Context) (*graph, error) {
 	if x.g != nil && x.g.gen == gen {
 		return x.g, nil
 	}
-	g := &graph{gen: gen, defs: map[int64]*Def{}, lang: map[string]string{}, in: map[int64][]edge{}, out: map[int64][]edge{}}
-	ds, err := x.defs(ctx, "")
+	g := &graph{gen: gen, defs: map[int64]*Def{}, lang: map[string]string{}, in: map[int64][]edge{}, out: map[int64][]edge{}, unsure: map[int64]int{}, maybe: map[string]int{}}
+	// One transaction, so that all queries see the same state.
+	tx, err := x.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck // it only reads
+	ds, err := queryDefs(ctx, tx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +141,7 @@ func (x *Index) graph(ctx context.Context) (*graph, error) {
 		g.defs[d.ID] = d
 		byName[d.Name] = append(byName[d.Name], d)
 	}
-	rows, err := x.db.QueryContext(ctx, "SELECT path, lang FROM file")
+	rows, err := tx.QueryContext(ctx, "SELECT path, lang FROM file")
 	if err != nil {
 		return nil, err
 	}
@@ -170,43 +179,70 @@ func (x *Index) graph(ctx context.Context) (*graph, error) {
 			e.n, e.exact = e.n+n, e.exact && exact
 		}
 	}
-	rows, err = x.db.QueryContext(ctx, "SELECT f.path, r.def, n.text, r.call, r.lines FROM ref r JOIN file f ON f.id=r.file JOIN name n ON n.id=r.name WHERE f.scip=0")
+	symDef, lost, err := symbols(ctx, tx, byName, "")
+	if err != nil {
+		return nil, err
+	}
+	type use struct {
+		file int64
+		name string
+	}
+	fallback := map[use]bool{} // uses of a lost symbol
+	rows, err = tx.QueryContext(ctx, "SELECT f.id, f.path, o.def, o.sym, s.name, count(*) FROM occ o JOIN file f ON f.id=o.file JOIN sym s ON s.id=o.sym WHERE s.path<>'' GROUP BY o.file, o.def, o.sym")
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var file, name, lines string
-		var def int64
-		var call bool
-		if err := rows.Scan(&file, &def, &name, &call, &lines); err != nil {
+		var file, def, sym int64
+		var path, name string
+		var n int
+		if err := rows.Scan(&file, &path, &def, &sym, &name, &n); err != nil {
 			return nil, err
 		}
-		if c := byName[name]; c != nil {
-			parent := ""
-			if d := g.defs[def]; d != nil {
-				if parent = d.Parent; isType(d.Kind) {
-					parent = d.Name
-				}
-			}
-			add(file, def, resolve(c, file, parent, g.lang, call), strings.Count(lines, ",")+1, false)
+		if lost[sym] {
+			fallback[use{file, name}] = true
 		}
+		add(path, def, symDef[sym], n, true)
 	}
 	if err := firstErr(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
-	rows, err = x.db.QueryContext(ctx, "SELECT f.path, o.def, s.name, s.path, s.line, count(*) FROM occ o JOIN file f ON f.id=o.file JOIN sym s ON s.id=o.sym WHERE s.path<>'' GROUP BY o.file, o.def, o.sym")
+	where := "WHERE f.scip=0"
+	if len(fallback) > 0 {
+		where = ""
+	}
+	rows, err = tx.QueryContext(ctx, "SELECT f.id, f.scip, f.path, r.def, n.text, r.call, r.lines FROM ref r JOIN file f ON f.id=r.file JOIN name n ON n.id=r.name "+where)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var file, name, spath string
-		var def int64
-		var line, n int
-		if err := rows.Scan(&file, &def, &name, &spath, &line, &n); err != nil {
+		var file, def int64
+		var path, name, lines string
+		var call, exact bool
+		if err := rows.Scan(&file, &exact, &path, &def, &name, &call, &lines); err != nil {
 			return nil, err
 		}
-		add(file, def, nearest(byName[name], spath, line), n, true)
+		c := byName[name]
+		if c == nil || exact && !fallback[use{file, name}] {
+			continue
+		}
+		parent := ""
+		if d := g.defs[def]; d != nil {
+			if parent = d.Parent; isType(d.Kind) {
+				parent = d.Name
+			}
+		}
+		n := strings.Count(lines, ",") + 1
+		to, several := resolve(c, path, parent, g.lang, call)
+		if several && call {
+			g.unsure[def] += n
+			g.maybe[name] += n
+		}
+		add(path, def, to, n, false)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	for _, e := range es {
 		g.out[e.from] = append(g.out[e.from], *e)
@@ -223,17 +259,57 @@ func (x *Index) graph(ctx context.Context) (*graph, error) {
 		g.files = append(g.files, *e)
 	}
 	x.g = g
-	return g, rows.Err()
+	return g, nil
 }
 
-// nearest finds the definition of a SCIP symbol. The file can have changed after the SCIP run, so the line is a hint.
-func nearest(sameName []*Def, file string, line int) (best *Def) {
+// symbol is a SCIP symbol. A stale one is defined in a file that changed after the SCIP run.
+type symbol struct {
+	id                 int64
+	name, parent, path string
+	line               int
+	stale              bool
+}
+
+// find returns the current definition of the symbol. In a changed file the line means nothing,
+// so only one single definition with the same name and parent counts.
+func (s *symbol) find(sameName []*Def) (best *Def) {
+	n := 0
 	for _, d := range sameName {
-		if d.File == file && (best == nil || abs(d.Line-line) < abs(best.Line-line)) {
+		if d.File != s.path || s.stale && d.Parent != s.parent {
+			continue
+		}
+		n++
+		if best == nil || abs(d.Line-s.line) < abs(best.Line-s.line) {
 			best = d
 		}
 	}
+	if s.stale && n != 1 {
+		return nil
+	}
 	return best
+}
+
+// symbols reads SCIP symbols. The map holds their current definitions. The set `lost` holds the
+// symbols whose definition moved away: their uses fall back to the syntax tree.
+func symbols(ctx context.Context, q querier, byName map[string][]*Def, where string, a ...any) (def map[int64]*Def, lost map[int64]bool, err error) {
+	rows, err := q.QueryContext(ctx, "SELECT id, name, coalesce(parent,''), path, line, stale FROM sym "+where, a...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	def, lost = map[int64]*Def{}, map[int64]bool{}
+	for rows.Next() {
+		var s symbol
+		if err := rows.Scan(&s.id, &s.name, &s.parent, &s.path, &s.line, &s.stale); err != nil {
+			return nil, nil, err
+		}
+		if d := s.find(byName[s.name]); d != nil {
+			def[s.id] = d
+		} else if s.stale {
+			lost[s.id] = true
+		}
+	}
+	return def, lost, rows.Err()
 }
 
 func abs(n int) int { return max(n, -n) }
@@ -447,14 +523,17 @@ func (x *Index) Search(ctx context.Context, q string) ([]Node, error) {
 	return out, nil
 }
 
-// Source returns the text of one definition.
-func (x *Index) Source(ctx context.Context, id int64) (Def, string, error) {
+// Source returns the text of one definition. If an edit gave it a new id, file and name find it.
+func (x *Index) Source(ctx context.Context, id int64, file, name string) (Def, string, error) {
 	ds, err := x.defs(ctx, "WHERE d.id=?", id)
+	if err == nil && len(ds) == 0 && file != "" {
+		ds, err = x.Lookup(ctx, file+":"+name)
+	}
 	if err != nil {
 		return Def{}, "", err
 	}
 	if len(ds) == 0 {
-		return Def{}, "", fmt.Errorf("no definition with id %d", id)
+		return Def{}, "", errors.New("this definition is gone; reload the graph")
 	}
 	d := ds[0]
 	return d, cut(x.lines(d.File), d.Doc, min(d.End, d.Doc+maxShow-1)), nil

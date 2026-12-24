@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -32,7 +33,7 @@ func (m memFile) Close()                {}
 func (m memFile) Name() string          { return "live" }
 
 func (x *Index) files(ctx context.Context, where string) ([]fileInfo, error) {
-	rows, err := x.db.QueryContext(ctx, "SELECT id, path, size, mtime FROM file "+where)
+	rows, err := x.db.QueryContext(ctx, "SELECT id, path, size, mtime, zok FROM file "+where)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +41,7 @@ func (x *Index) files(ctx context.Context, where string) ([]fileInfo, error) {
 	var out []fileInfo
 	for rows.Next() {
 		var f fileInfo
-		if err := rows.Scan(&f.id, &f.path, &f.size, &f.mtime); err != nil {
+		if err := rows.Scan(&f.id, &f.path, &f.size, &f.mtime, &f.zok); err != nil {
 			return nil, err
 		}
 		out = append(out, f)
@@ -64,6 +65,7 @@ func (x *Index) buildText(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	added := map[int64]bool{}
 	for part := range slices.Chunk(files, 256) {
 		docs := make([]index.Document, len(part))
 		errs := make([]error, len(part))
@@ -78,12 +80,11 @@ func (x *Index) buildText(ctx context.Context) error {
 		}
 		wg.Wait()
 		for i, d := range docs {
-			err := errs[i]
-			if err == nil {
-				err = b.Add(d)
-			} else if os.IsNotExist(err) {
-				err = nil
+			if errs[i] != nil {
+				continue // the file stays live, so a later question reads it again
 			}
+			added[part[i].id] = true
+			err := b.Add(d)
 			if err = firstErr(err, ctx.Err()); err != nil {
 				b.Abort()
 				return firstErr(err, os.RemoveAll(dir))
@@ -103,7 +104,7 @@ func (x *Index) buildText(ctx context.Context) error {
 	}
 	for _, f := range files {
 		// A file that changed during the build stays live.
-		if st, err := os.Lstat(x.path(f.path)); err == nil && st.Size() == f.size && st.ModTime().UnixNano() == f.mtime {
+		if st, err := os.Lstat(x.path(f.path)); added[f.id] && err == nil && st.Size() == f.size && st.ModTime().UnixNano() == f.mtime {
 			if _, err := tx.Exec("UPDATE file SET zok=1 WHERE id=?", f.id); err != nil {
 				return err
 			}
@@ -115,14 +116,74 @@ func (x *Index) buildText(ctx context.Context) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	old, _ := filepath.Glob(filepath.Join(x.Root, dirName, "zoekt-*"))
-	for _, o := range old {
+	// This process holds the lock, so all other folders are old.
+	for _, o := range listDir(filepath.Join(x.Root, dirName), "zoekt-*") {
 		if o != dir {
 			_ = os.RemoveAll(o) // Windows can hold a shard open; the next build removes it
 		}
 	}
 	x.Log("text index: %d files in %s", len(files), since(t))
 	return nil
+}
+
+// shards returns the current shard files.
+func (x *Index) shards(ctx context.Context) []string {
+	var name string
+	if x.db.QueryRowContext(ctx, "SELECT v FROM meta WHERE k='zoekt'").Scan(&name) != nil {
+		return nil
+	}
+	return listDir(filepath.Join(x.Root, dirName, name), "*.zoekt")
+}
+
+// listDir is filepath.Glob for a folder with any name.
+func listDir(dir, pattern string) (out []string) {
+	es, _ := os.ReadDir(dir)
+	for _, e := range es {
+		if ok, _ := filepath.Match(pattern, e.Name()); ok {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out
+}
+
+// openShards opens a complete set of shards. Another process can replace them at any moment:
+// it changes the name in the database before it deletes the old folder, so an equal list
+// before and after proves that the set is complete.
+func (x *Index) openShards(ctx context.Context) (ss []zoekt.Searcher, err error) {
+	for range 5 {
+		names := x.shards(ctx)
+		ss, err = nil, nil
+		for _, n := range names {
+			s, e := openShard(n)
+			if err = e; err != nil {
+				break
+			}
+			ss = append(ss, s)
+		}
+		if err == nil && slices.Equal(names, x.shards(ctx)) {
+			return ss, nil
+		}
+		for _, s := range ss {
+			s.Close()
+		}
+	}
+	return nil, firstErr(err, errors.New("the text index changes too fast; ask again"))
+}
+
+func openShard(name string) (zoekt.Searcher, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	inf, err := index.NewIndexFile(f)
+	if err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	s, err := index.NewSearcher(inf)
+	if err != nil {
+		inf.Close()
+	}
+	return s, err
 }
 
 func firstErr(errs ...error) error {
@@ -147,17 +208,28 @@ func (x *Index) Text(ctx context.Context, q string) (hits []Hit, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("bad search query: %w", err)
 	}
-	live, err := x.files(ctx, "WHERE zok=0")
+	shards, err := x.openShards(ctx)
 	if err != nil {
 		return nil, err
 	}
-	okFiles, err := x.files(ctx, "WHERE zok=1")
+	all, err := x.files(ctx, "") // one query, so each file is in exactly one of the two groups
 	if err != nil {
+		for _, s := range shards {
+			s.Close()
+		}
 		return nil, err
 	}
-	fresh := make(map[string]bool, len(okFiles))
-	for _, f := range okFiles {
-		fresh[f.path] = true
+	var live []fileInfo
+	fresh := map[string]bool{}
+	for _, f := range all {
+		if f.zok {
+			fresh[f.path] = true
+		} else {
+			live = append(live, f)
+		}
+	}
+	if len(fresh) > 0 && len(shards) == 0 {
+		return nil, errors.New("the text index is missing; run `shrews index`")
 	}
 	type match struct {
 		score float64
@@ -187,27 +259,11 @@ func (x *Index) Text(ctx context.Context, q string) (hits []Hit, err error) {
 		}
 		return nil
 	}
-	var name string
-	if x.db.QueryRowContext(ctx, "SELECT v FROM meta WHERE k='zoekt'").Scan(&name) == nil {
-		shards, _ := filepath.Glob(filepath.Join(x.Root, dirName, name, "*.zoekt"))
-		for _, sh := range shards {
-			f, err := os.Open(sh)
-			if err != nil {
-				return nil, err
-			}
-			inf, err := index.NewIndexFile(f)
-			if err != nil {
-				return nil, err
-			}
-			s, err := index.NewSearcher(inf)
-			if err != nil {
-				inf.Close()
-				return nil, err
-			}
-			if err := run(s, func(p string) bool { return fresh[p] }); err != nil {
-				return nil, err
-			}
-		}
+	for _, s := range shards {
+		err = firstErr(err, run(s, func(p string) bool { return fresh[p] })) // run closes each shard
+	}
+	if err != nil {
+		return nil, err
 	}
 	if len(live) > 0 {
 		b, err := index.NewShardBuilder(&zoekt.Repository{Name: filepath.Base(x.Root)})

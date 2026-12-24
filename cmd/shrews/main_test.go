@@ -31,6 +31,7 @@ func TestCommands(t *testing.T) {
 	for _, c := range []struct{ args, want string }{
 		{"help", "shrews"}, {"", "Usage"}, {"version", "shrews "}, {"agents", "shrews refs NAME"},
 		{"show Alpha", "func Alpha() { Beta() }"}, {"index", "1 files: 0 updated"}, {"refs Beta", "in Alpha"}, {"status", "go 1"},
+		{"index -only b", "0 files: 0 updated, 1 removed"}, {"index", "0 files"}, {"s Alpha", "partial: only b"}, {"index -all", "1 files: 1 updated"}, {"index a.go -exclude x", "1 files"}, {"index -all", "1 files"},
 		{"graph -json", `"level":"dir"`}, {"graph Beta -json", `"level":"symbol"`}, {"graph -html " + page, "nodes"},
 	} {
 		var out bytes.Buffer
@@ -44,7 +45,7 @@ func TestCommands(t *testing.T) {
 	if b, err := os.ReadFile(page); err != nil || !bytes.Contains(b, []byte("<canvas")) {
 		t.Errorf("exported page: %v", err)
 	}
-	for _, bad := range []string{"fly", "show", "graph -level moon -json", "graph -addr 0.0.0.0:0 -no-open", "graph -bad", "scip none.scip"} {
+	for _, bad := range []string{"fly", "show", "graph -level moon -json", "graph -addr 0.0.0.0:0 -no-open", "graph -bad", "index -bad", "index -only [", "scip none.scip"} {
 		if err := run(context.Background(), append([]string{"-C", dir}, strings.Fields(bad)...), nil, io.Discard, io.Discard); err == nil {
 			t.Errorf("%s: no error", bad)
 		}

@@ -89,6 +89,13 @@ func TestParseBrokenInput(t *testing.T) {
 	}
 }
 
+func TestDeepNesting(t *testing.T) {
+	n := 300_000
+	if _, _, err := parse("javascript", []byte("x = "+strings.Repeat("[", n)+strings.Repeat("]", n))); err == nil {
+		t.Error("a very deep file must give an error, not a crash")
+	}
+}
+
 func TestSignatureAndDoc(t *testing.T) {
 	src := "package a\n\nvar x = 1\n\n// Open opens\n// the store.\nfunc Open(\n\tp string,\n) error {\n\treturn nil\n}\n"
 	defs, _, err := parse("go", []byte(src))

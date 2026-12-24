@@ -65,17 +65,18 @@ func (x *Index) RunIndexers(ctx context.Context) error {
 		}
 		x.Log("%s: running for %d files", in.Name, n)
 		out := filepath.Join(dir, in.Name+".scip")
-		cmd := exec.CommandContext(ctx, bin, in.Args(out+".tmp")...)
+		tmp := fmt.Sprintf("%s.%d.tmp", out, os.Getpid())
+		cmd := exec.CommandContext(ctx, bin, in.Args(tmp)...)
 		cmd.Dir = x.Root
 		if msg, err := cmd.CombinedOutput(); err != nil {
 			x.Log("%s failed: %v\n%s", in.Name, err, tail(string(msg), 1500))
 			continue
 		}
-		if err := os.Rename(out+".tmp", out); err != nil {
+		if err := os.Rename(tmp, out); err != nil {
 			return err
 		}
 	}
-	found, _ := filepath.Glob(filepath.Join(dir, "*.scip"))
+	found := listDir(dir, "*.scip")
 	if root := filepath.Join(x.Root, "index.scip"); fileExists(root) {
 		found = append(found, root)
 	}
@@ -94,6 +95,11 @@ func tail(s string, n int) string { return s[max(0, len(s)-n):] }
 func (x *Index) ImportSCIP(ctx context.Context, paths ...string) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	unlock, err := x.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	tx, err := x.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -217,11 +223,14 @@ func (im *importer) symbol(s string) (int64, error) {
 	if id, ok := im.syms[s]; ok {
 		return id, nil
 	}
-	name := s
+	name, parent := s, ""
 	if p, err := scip.ParseSymbol(s); err == nil && len(p.Descriptors) > 0 {
-		name = p.Descriptors[len(p.Descriptors)-1].Name
+		n := len(p.Descriptors) - 1
+		if name = p.Descriptors[n].Name; n > 0 && p.Descriptors[n-1].Suffix == scip.Descriptor_Type {
+			parent = p.Descriptors[n-1].Name
+		}
 	}
-	r, err := im.tx.Exec("INSERT INTO sym(symbol,name) VALUES(?,?)", s, name)
+	r, err := im.tx.Exec("INSERT INTO sym(symbol,name,parent) VALUES(?,?,?)", s, name, parent)
 	if err != nil {
 		return 0, err
 	}

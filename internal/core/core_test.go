@@ -3,11 +3,16 @@ package core
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -169,6 +174,278 @@ func TestAnswersFollowEdits(t *testing.T) {
 	}
 }
 
+// exactRepo has two methods with one name, and SCIP data that tells them apart.
+func exactRepo(t *testing.T) *Index {
+	x := setup(t)
+	write(t, x.Root, "m/a.go", "package m\n\nfunc use(t T, u U) {\n\tt.Close()\n\tu.Close()\n\tHelper()\n}\n")
+	write(t, x.Root, "m/b.go", "package m\n\ntype T struct{}\n\nfunc (T) Close() {}\n\ntype U struct{}\n\nfunc (U) Close() {}\n\nfunc Helper() {}\n")
+	update(t, x, true)
+	const pre = "go gomod x v1 `x/m`/"
+	occ := func(line int32, sym string, role scip.SymbolRole) *scip.Occurrence {
+		o := &scip.Occurrence{Symbol: pre + sym, SymbolRoles: int32(role)}
+		o.SetSourceRange(scip.Range{Start: scip.Position{Line: line}, End: scip.Position{Line: line, Character: 5}})
+		return o
+	}
+	def := scip.SymbolRole_Definition
+	b, err := proto.Marshal(&scip.Index{Metadata: &scip.Metadata{}, Documents: []*scip.Document{
+		{RelativePath: "m/a.go", Occurrences: []*scip.Occurrence{occ(3, "T#Close().", 0), occ(4, "U#Close().", 0), occ(5, "Helper().", 0)}},
+		{RelativePath: "m/b.go", Occurrences: []*scip.Occurrence{occ(4, "T#Close().", def), occ(8, "U#Close().", def), occ(10, "Helper().", def)}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(x.Root, "index.scip")
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Second)
+	if err := os.Chtimes(p, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.ImportSCIP(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+func TestExactAfterEdits(t *testing.T) {
+	x := exactRepo(t)
+	check := func(label string) {
+		t.Helper()
+		got := ask(t, x, "refs", "T.Close")
+		has(t, got, "1 uses in 1 files [exact]", "4 t.Close()")
+		hasNot(t, got, "u.Close()")
+		has(t, ask(t, x, "calls", "U.Close"), "called by 1\n  m/a.go:3 use [exact]")
+		if t.Failed() {
+			t.Fatal(label)
+		}
+	}
+	check("fresh")
+	src, _ := os.ReadFile(filepath.Join(x.Root, "m/b.go"))
+	moved := strings.Replace(string(src), "package m\n", "package m\n"+strings.Repeat("\n", 40), 1)
+	write(t, x.Root, "m/b.go", moved)
+	update(t, x, false)
+	check("lines moved")
+
+	// The definitions go to a new file: the uses must stay visible, as syntax data.
+	if err := os.Rename(filepath.Join(x.Root, "m/b.go"), filepath.Join(x.Root, "m/c.go")); err != nil {
+		t.Fatal(err)
+	}
+	update(t, x, false)
+	has(t, ask(t, x, "calls", "Helper"), "called by 1\n  m/a.go:3 use [syntax]")
+	has(t, ask(t, x, "refs", "Helper"), "[syntax]", "6 Helper()")
+	has(t, ask(t, x, "refs", "T.Close"), "[syntax]", "4 t.Close()", "5 u.Close()")
+}
+
+func TestParallelProcesses(t *testing.T) {
+	x := setup(t)
+	for round := range 4 {
+		write(t, x.Root, "a.txt", fmt.Sprintf("round_%d", round))
+		var wg sync.WaitGroup
+		for range 4 { // each Index has its own connections, as a separate process has
+			wg.Go(func() {
+				y, err := Open(x.Root)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer y.Close()
+				if _, err := y.Update(context.Background(), true); err != nil {
+					t.Error(err)
+				}
+				if h, err := y.Text(context.Background(), fmt.Sprintf("round_%d", round)); err != nil || len(h) != 1 {
+					t.Errorf("round %d: %v %v", round, h, err)
+				}
+			})
+		}
+		wg.Wait()
+	}
+	if err := os.RemoveAll(filepath.Dir(x.shards(context.Background())[0])); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.Text(context.Background(), "round_3"); err == nil {
+		t.Error("lost shards must give an error, not an empty answer")
+	}
+	update(t, x, false)
+	has(t, ask(t, x, "s", "round_3"), "a.txt")
+}
+
+func TestLockStopsWithContext(t *testing.T) {
+	x := setup(t)
+	unlock, err := x.lock(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	has(t, ask(t, x, "show", "check"), "func check") // questions do not need the lock
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := x.lock(ctx); err == nil {
+		t.Error("two owners of one lock")
+	}
+	unlock()
+}
+
+func TestUnreadableFile(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs file permissions")
+	}
+	x := setup(t)
+	write(t, x.Root, "secret.go", "package a\n\nfunc Hidden() {}\n")
+	p := filepath.Join(x.Root, "secret.go")
+	if err := os.Chmod(p, 0); err != nil {
+		t.Fatal(err)
+	}
+	if st := update(t, x, true); st.Failed != 1 {
+		t.Errorf("%+v", st)
+	}
+	has(t, ask(t, x, "s", "store.Open"), "main.go")
+	if err := os.Chmod(p, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	update(t, x, false)
+	has(t, ask(t, x, "show", "Hidden"), "func Hidden() {}")
+	has(t, ask(t, x, "s", "Hidden"), "secret.go")
+}
+
+func TestOddPaths(t *testing.T) {
+	for _, name := range []string{"c#", "q%41b", "a b", "[x]", "é+&="} {
+		root := filepath.Join(t.TempDir(), name)
+		write(t, root, "a.go", "package a\n\nfunc Alpha() {}\n")
+		x, err := Open(root)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		update(t, x, true)
+		has(t, ask(t, x, "s", "Alpha"), "a.go")
+		if !fileExists(filepath.Join(root, dirName, "index.db")) {
+			t.Errorf("%s: the database is somewhere else", name)
+		}
+		if err := x.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestShowByLine(t *testing.T) {
+	x := setup(t)
+	write(t, x.Root, "x/main.go", "package x\n\nfunc small() {}\nfunc b() {}\nfunc tiny() {}\n")
+	write(t, x.Root, "y/other.go", "package y\n\nfunc one() {}\n")
+	write(t, x.Root, "z/other.go", "package z\n\nfunc two() {}\n")
+	update(t, x, false)
+	got := ask(t, x, "show", "main.go:5")
+	has(t, got, "main.go:5-7 function main")
+	hasNot(t, got, "x/main.go")
+	has(t, ask(t, x, "show", "other.go:3"), "func one", "func two")
+}
+
+func TestScope(t *testing.T) {
+	x := setup(t)
+	ctx := context.Background()
+	paths := func() string {
+		update(t, x, false)
+		fs, err := x.files(ctx, "ORDER BY path")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, f := range fs {
+			out = append(out, f.path)
+		}
+		return strings.Join(out, " ")
+	}
+	for _, c := range []struct {
+		s    Scope
+		conf string
+		want string
+	}{
+		{Scope{Include: []string{"./store"}}, "", "store/store.go"},
+		{Scope{Include: []string{"store/", "*.py"}}, "", "py/tool.py store/store.go"},
+		{Scope{Exclude: []string{"*.go", "blob.*"}}, "", "README.md py/tool.py"},
+		{Scope{Exclude: []string{"*.go", "!main.go"}}, "", "README.md blob.bin main.go py/tool.py"},
+		{Scope{}, "# team\ninclude *.go\nexclude /store\n", ".x main.go"},
+		{Scope{Include: []string{"py"}}, "include *.go\n", ""},
+		{Scope{}, "max-size 0.00004MB\n", "README.md blob.bin"},
+		{Scope{}, "", "README.md blob.bin main.go py/tool.py store/store.go"},
+	} {
+		if err := os.WriteFile(filepath.Join(x.Root, ConfigName), []byte(c.conf), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := x.SetScope(ctx, c.s); err != nil {
+			t.Fatal(err)
+		}
+		got := strings.TrimSpace(strings.Replace(paths(), ConfigName, "", 1))
+		if want := strings.TrimPrefix(c.want, ".x "); got != want {
+			t.Errorf("%+v %q\n got %s\nwant %s", c.s, c.conf, got, want)
+		}
+	}
+	if err := x.SetScope(ctx, Scope{Include: []string{"py"}}); err != nil {
+		t.Fatal(err)
+	}
+	update(t, x, false)
+	has(t, ask(t, x, "s", "zzz"), "the index is partial: only py")
+	if s, err := x.Status(ctx); err != nil || !strings.Contains(s, "partial index (shrews index): only py") {
+		t.Error(s, err)
+	}
+	if err := x.SetScope(ctx, Scope{Include: []string{"[a"}}); err == nil {
+		t.Error("a bad pattern gives no error")
+	}
+	for _, bad := range []string{"include", "colour red", "max-size big"} {
+		write(t, x.Root, ConfigName, bad)
+		if _, err := x.Update(ctx, false); err == nil || !strings.Contains(err.Error(), ConfigName+":1") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
+// The same tree must give the same files with Git and without Git.
+func TestGitIgnoreRules(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, ".gitignore", "*.log\n!keep.log\n/build\nout/\ndocs/*.tmp\n# comment\n\\#odd\n")
+	write(t, root, "sub/.gitignore", "local\n/top.txt\n")
+	for _, f := range []string{"a.log", "keep.log", "build/x.go", "sub/build/x.go", "out/a.go", "sub/out/b.go", "docs/a.tmp", "docs/in/a.tmp", "#odd", "sub/local", "sub/deep/local/z", "local", "sub/top.txt", "sub/deep/top.txt", "main.go"} {
+		write(t, root, f, "x\n")
+	}
+	list := func() string {
+		x, err := Open(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer x.Close()
+		l, err := x.list(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(slices.Sorted(maps.Keys(l.files)), " ")
+	}
+	plain := list()
+	if want := ".gitignore docs/in/a.tmp keep.log local main.go sub/.gitignore sub/build/x.go sub/deep/top.txt"; plain != want {
+		t.Errorf("without Git\n got %s\nwant %s", plain, want)
+	}
+	git(t, root, "init", "-q")
+	if got := list(); got != plain {
+		t.Errorf("with Git\n got %s\nwant %s", got, plain)
+	}
+}
+
+func git(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+}
+
+func TestNestedRepository(t *testing.T) {
+	x := setup(t)
+	git(t, x.Root, "init", "-q")
+	write(t, x.Root, "sub/s.go", "package s\n\nfunc SubFn() {}\n")
+	write(t, x.Root, "sub/.gitignore", "no.go\n")
+	write(t, x.Root, "sub/no.go", "package s\n\nfunc Ignored() {}\n")
+	git(t, filepath.Join(x.Root, "sub"), "init", "-q")
+	update(t, x, false)
+	has(t, ask(t, x, "show", "SubFn"), "sub/s.go")
+	has(t, ask(t, x, "show", "Ignored"), "no definition")
+}
+
 func TestLargeFile(t *testing.T) {
 	x := setup(t)
 	var b strings.Builder
@@ -186,9 +463,9 @@ func scipFile(t *testing.T, x *Index) string {
 	t.Helper()
 	const open, check = "go gomod x v1 `x/store`/Open().", "go gomod x v1 `x/store`/check()."
 	occ := func(line, col int32, sym string, def bool) *scip.Occurrence {
-		o := &scip.Occurrence{Range: []int32{line, col, col + 4}, Symbol: sym}
-		if line%2 == 1 { // the new format of a range
-			o.Range = nil
+		o := &scip.Occurrence{Range: []int32{line, col, col + 4}, Symbol: sym} //nolint:staticcheck // old indexers write this field
+		if line%2 == 1 {                                                       // the new format of a range
+			o.Range = nil //nolint:staticcheck // see above
 			o.SetSourceRange(scip.Range{Start: scip.Position{Line: line, Character: col}, End: scip.Position{Line: line, Character: col + 4}})
 		}
 		if def {
@@ -290,10 +567,10 @@ func TestGraph(t *testing.T) {
 	if err != nil || len(ns) == 0 || ns[0].Name != "check" {
 		t.Fatalf("search: %+v %v", ns, err)
 	}
-	if d, text, err := x.Source(ctx, ns[0].ID); err != nil || d.Line != 8 || !strings.HasPrefix(text, "func check") {
+	if d, text, err := x.Source(ctx, ns[0].ID, "", ""); err != nil || d.Line != 8 || !strings.HasPrefix(text, "func check") {
 		t.Errorf("source: %+v %q %v", d, text, err)
 	}
-	if _, _, err := x.Source(ctx, 999); err == nil {
+	if _, _, err := x.Source(ctx, 999, "", ""); err == nil {
 		t.Error("no error for a wrong id")
 	}
 }
@@ -303,9 +580,7 @@ func TestGitIgnoreAndRoot(t *testing.T) {
 		t.Skip("git is not installed")
 	}
 	x := setup(t)
-	if out, err := exec.Command("git", "init", "-q", x.Root).CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
+	git(t, x.Root, "init", "-q")
 	write(t, x.Root, ".gitignore", "py/\n")
 	update(t, x, false)
 	hasNot(t, ask(t, x, "refs", "Open"), "tool.py")

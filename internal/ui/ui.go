@@ -37,7 +37,11 @@ func Handler(x *core.Index) http.Handler {
 	})
 	api := func(path string, f func(ctx context.Context, r *http.Request) (any, error)) {
 		mux.HandleFunc("GET /api/"+path, func(w http.ResponseWriter, r *http.Request) {
-			v, err := f(r.Context(), r)
+			var v any
+			_, err := x.Update(r.Context(), false) // edits can come while the page is open
+			if err == nil {
+				v, err = f(r.Context(), r)
+			}
 			w.Header().Set("Content-Type", "application/json")
 			if err != nil {
 				w.WriteHeader(http.StatusBadRequest)
@@ -48,9 +52,6 @@ func Handler(x *core.Index) http.Handler {
 	}
 	num := func(r *http.Request, k string) int { n, _ := strconv.Atoi(r.FormValue(k)); return n }
 	api("graph", func(ctx context.Context, r *http.Request) (any, error) {
-		if _, err := x.Update(ctx, false); err != nil {
-			return nil, err
-		}
 		return x.Graph(ctx, r.FormValue("level"), r.FormValue("focus"), num(r, "depth"), min(num(r, "limit"), 2000))
 	})
 	api("search", func(ctx context.Context, r *http.Request) (any, error) {
@@ -58,7 +59,7 @@ func Handler(x *core.Index) http.Handler {
 		return map[string]any{"nodes": ns}, err
 	})
 	api("source", func(ctx context.Context, r *http.Request) (any, error) {
-		d, text, err := x.Source(ctx, int64(num(r, "id")))
+		d, text, err := x.Source(ctx, int64(num(r, "id")), r.FormValue("file"), r.FormValue("name"))
 		return map[string]any{"path": d.File, "line": d.Doc, "end": d.End, "text": text}, err
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

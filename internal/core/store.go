@@ -8,8 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
+	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -18,7 +19,8 @@ import (
 	"sync"
 	"time"
 
-	_ "modernc.org/sqlite" // pure Go SQLite driver
+	"modernc.org/sqlite" // pure Go SQLite driver
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const (
@@ -29,15 +31,17 @@ const (
 	maxOverlay = 500
 )
 
+// def.id is never used twice, so an old id cannot show a different definition.
+// sym.stale = 1: the file that defines the symbol changed after the SCIP run.
 // zok = 1: the Zoekt shards hold this version of the file. scip = 1: the SCIP data is for this version.
 const schema = `
 CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE file(id INTEGER PRIMARY KEY, path TEXT UNIQUE, lang TEXT, size INT, mtime INT, zok INT DEFAULT 0, scip INT DEFAULT 0, err TEXT DEFAULT '');
 CREATE TABLE name(id INTEGER PRIMARY KEY, text TEXT UNIQUE);
-CREATE TABLE def(id INTEGER PRIMARY KEY, file INT, name TEXT, parent TEXT, kind TEXT, doc INT, line INT, end INT, sig TEXT);
+CREATE TABLE def(id INTEGER PRIMARY KEY AUTOINCREMENT, file INT, name TEXT, parent TEXT, kind TEXT, doc INT, line INT, end INT, sig TEXT);
 CREATE TABLE ref(name INT, file INT, def INT, call INT, lines TEXT);
 CREATE VIRTUAL TABLE ft USING fts5(name, path, body, content='', contentless_delete=1, tokenize='porter');
-CREATE TABLE sym(id INTEGER PRIMARY KEY, symbol TEXT UNIQUE, name TEXT, path TEXT DEFAULT '', line INT DEFAULT 0);
+CREATE TABLE sym(id INTEGER PRIMARY KEY, symbol TEXT UNIQUE, name TEXT, parent TEXT, path TEXT DEFAULT '', line INT DEFAULT 0, stale INT DEFAULT 0);
 CREATE TABLE occ(sym INT, file INT, def INT, line INT);
 `
 
@@ -49,6 +53,7 @@ var indexes = map[string]string{
 	"ref_file": "ref(file)",
 	"ref_def":  "ref(def) WHERE def > 0",
 	"sym_name": "sym(name)",
+	"sym_path": "sym(path)",
 	"occ_sym":  "occ(sym)",
 	"occ_file": "occ(file)",
 	"occ_def":  "occ(def) WHERE def > 0",
@@ -104,23 +109,38 @@ func Open(root string) (*Index, error) {
 		return nil, err
 	}
 	x := &Index{Root: root, Log: func(string, ...any) {}}
-	dsn := "file:" + filepath.ToSlash(filepath.Join(dir, "index.db")) +
-		"?_txlock=immediate&_pragma=busy_timeout(60000)&_pragma=journal_mode(WAL)&_pragma=synchronous(OFF)&_pragma=cache_size(-65536)"
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
+	var err error
+	if x.db, err = openDB(filepath.Join(dir, "index.db"), "busy_timeout(60000)", "journal_mode(WAL)", "synchronous(OFF)", "cache_size(-65536)"); err != nil {
 		return nil, err
 	}
-	x.db = db
-	return x, x.migrate()
+	if err := x.migrate(); err != nil {
+		return nil, errors.Join(err, x.db.Close())
+	}
+	return x, nil
+}
+
+func openDB(file string, pragmas ...string) (*sql.DB, error) {
+	p := filepath.ToSlash(file)
+	if p[0] != '/' { // C:/...
+		p = "/" + p
+	}
+	u := url.URL{Scheme: "file", Path: p, RawQuery: url.Values{"_txlock": {"immediate"}, "_pragma": pragmas}.Encode()}
+	return sql.Open("sqlite", u.String()) // the URL escapes characters such as # and ?
 }
 
 func (x *Index) migrate() error {
+	var v int
+	if err := x.db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	if v == schemaVersion { // the usual case needs no write lock
+		return nil
+	}
 	tx, err := x.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck // no effect after a commit
-	var v int
 	if err := tx.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
 		return err
 	}
@@ -128,7 +148,7 @@ func (x *Index) migrate() error {
 		return nil
 	}
 	if v != 0 {
-		return fmt.Errorf("the index format is v%d, this program needs v%d: delete %s and run `shrews index`", v, schemaVersion, filepath.Join(x.Root, dirName))
+		return fmt.Errorf("the index has format %d, this program needs format %d: delete the folder %s and run `shrews index`", v, schemaVersion, filepath.Join(x.Root, dirName))
 	}
 	if _, err := tx.Exec(schema + fmt.Sprintf("PRAGMA user_version=%d;", schemaVersion)); err != nil {
 		return err
@@ -137,6 +157,31 @@ func (x *Index) migrate() error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// lock lets only one process write the index. Questions on current files do not need it.
+func (x *Index) lock(ctx context.Context) (unlock func(), err error) {
+	db, err := openDB(filepath.Join(x.Root, dirName, "lock.db"), "busy_timeout(200)")
+	if err != nil {
+		return nil, err
+	}
+	for told := false; ; told = true {
+		tx, err := db.BeginTx(ctx, nil)
+		if err == nil {
+			return func() { _ = tx.Rollback(); _ = db.Close() }, nil
+		}
+		var busy *sqlite.Error
+		if ctx.Err() != nil || !errors.As(err, &busy) || busy.Code()&0xff != sqlite3.SQLITE_BUSY {
+			return nil, errors.Join(err, db.Close())
+		}
+		if !told {
+			x.Log("another shrews process updates the index; waiting")
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // Close closes the index.
@@ -148,50 +193,7 @@ type fileInfo struct {
 	id          int64
 	path        string
 	size, mtime int64
-}
-
-var skipDirs = map[string]bool{".git": true, dirName: true, "node_modules": true, "target": true, "dist": true, "build": true, ".venv": true, "venv": true, "__pycache__": true, ".idea": true}
-
-// list returns the source files. In a Git repository, Git decides what is ignored.
-func (x *Index) list(ctx context.Context) (map[string]fileInfo, error) {
-	files := map[string]fileInfo{}
-	add := func(rel string) {
-		if strings.HasPrefix(rel, dirName+"/") {
-			return
-		}
-		if st, err := os.Lstat(x.path(rel)); err == nil && st.Mode().IsRegular() && st.Size() <= maxFileSize {
-			files[rel] = fileInfo{path: rel, size: st.Size(), mtime: st.ModTime().UnixNano()}
-		}
-	}
-	if _, err := os.Stat(filepath.Join(x.Root, ".git")); err == nil {
-		out, err := exec.CommandContext(ctx, "git", "-C", x.Root, "ls-files", "-z", "-co", "--exclude-standard").Output()
-		if err == nil {
-			for _, f := range strings.Split(string(out), "\x00") {
-				if f != "" {
-					add(f)
-				}
-			}
-			return files, nil
-		}
-		x.Log("git ls-files failed (%v); reading the folders directly", err)
-	}
-	err := filepath.WalkDir(x.Root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil // an unreadable folder must not stop the index
-		}
-		if d.IsDir() {
-			if p != x.Root && skipDirs[d.Name()] {
-				return filepath.SkipDir
-			}
-			return ctx.Err()
-		}
-		rel, err := filepath.Rel(x.Root, p)
-		if err == nil {
-			add(filepath.ToSlash(rel))
-		}
-		return err
-	})
-	return files, err
+	zok         bool // the text shards hold this version
 }
 
 type parsed struct {
@@ -208,7 +210,11 @@ type parsed struct {
 func (x *Index) read(f fileInfo) *parsed {
 	p := &parsed{fileInfo: f}
 	src, err := os.ReadFile(x.path(f.path))
-	if p.err = err; err != nil || len(src) == 0 || isBinary(src) {
+	if err != nil {
+		p.err = fmt.Errorf(readError+"%w", err)
+		return p
+	}
+	if len(src) == 0 || isBinary(src) {
 		return p
 	}
 	if p.lang = langOf(f.path, src); p.lang != "" {
@@ -221,6 +227,10 @@ func (x *Index) read(f fileInfo) *parsed {
 	}
 	dir := split(p.path)
 	for _, d := range p.defs {
+		if d.Kind == "macro" && d.Line == d.End && d.Doc == d.Line && !bytes.Contains(src[d.startByte:d.endByte], []byte("/*")) {
+			p.text = append(p.text, [3]string{}) // register tables have millions of these; `show` and `s` find them
+			continue
+		}
 		p.text = append(p.text, [3]string{split(d.Name + " " + d.Parent), dir, split(blockText(src, d))})
 	}
 	var b strings.Builder
@@ -238,68 +248,92 @@ func (x *Index) read(f fileInfo) *parsed {
 }
 
 // Stats tells what an update did.
-type Stats struct{ Files, Updated, Removed, Failed int }
+type Stats struct{ Files, Updated, Removed, Failed, TooLarge int }
+
+type change struct {
+	todo map[string]fileInfo
+	gone []int64
+	text bool // the text index must be built again
+}
+
+// diff compares the disk with the index.
+func (x *Index) diff(ctx context.Context, full bool) (c change, l *lister, err error) {
+	if l, err = x.list(ctx); err != nil {
+		return c, nil, err
+	}
+	c.todo = maps.Clone(l.files)
+	rows, err := x.db.QueryContext(ctx, "SELECT id, path, size, mtime, zok, err FROM file")
+	if err != nil {
+		return c, nil, err
+	}
+	defer rows.Close()
+	var live, inShards int
+	for rows.Next() {
+		var f fileInfo
+		var zok int
+		var msg string
+		if err := rows.Scan(&f.id, &f.path, &f.size, &f.mtime, &zok, &msg); err != nil {
+			return c, nil, err
+		}
+		now, ok := l.files[f.path]
+		same := ok && now.size == f.size && now.mtime == f.mtime
+		if same && strings.HasPrefix(msg, readError) { // a change of permissions does not change the time
+			if h, err := os.Open(x.path(f.path)); err == nil {
+				_ = h.Close()
+				same = false
+			}
+		}
+		if same {
+			delete(c.todo, f.path)
+			inShards += zok
+			if zok == 0 && msg == "" {
+				live++
+			}
+		} else {
+			c.gone = append(c.gone, f.id)
+		}
+	}
+	live += len(c.todo)
+	lost := inShards > 0 && len(x.shards(ctx)) == 0 // someone deleted the shards
+	c.text = lost || live > maxOverlay || full && (live > 0 || len(c.gone) > 0)
+	return c, l, rows.Err()
+}
 
 // Update makes the symbol data current. With full = true it also rebuilds the text index.
 func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	disk, err := x.list(ctx)
+	c, l, err := x.diff(ctx, full)
 	if err != nil {
 		return st, err
 	}
-	st.Files = len(disk)
-	var gone []int64
-	todo := disk
-	rows, err := x.db.QueryContext(ctx, "SELECT id, path, size, mtime FROM file")
-	if err != nil {
-		return st, err
-	}
-	first := true
-	for rows.Next() {
-		var f fileInfo
-		if err := rows.Scan(&f.id, &f.path, &f.size, &f.mtime); err != nil {
+	if len(c.todo)+len(c.gone) > 0 || c.text {
+		unlock, err := x.lock(ctx)
+		if err != nil {
 			return st, err
 		}
-		if first {
-			first, todo = false, make(map[string]fileInfo, len(disk))
-			for k, v := range disk {
-				todo[k] = v
-			}
-		}
-		now, ok := disk[f.path]
-		switch {
-		case !ok:
-			gone = append(gone, f.id)
-		case now.size == f.size && now.mtime == f.mtime:
-			delete(todo, f.path)
-		default:
-			gone = append(gone, f.id)
+		defer unlock()
+		if c, l, err = x.diff(ctx, full); err != nil { // another process can have done the work
+			return st, err
 		}
 	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return st, err
-	}
-	st.Updated = len(todo)
-	st.Removed = len(gone)
-	if len(todo)+len(gone) > 0 {
-		if len(todo) > maxOverlay {
-			x.Log("indexing %d files in %s", len(todo), x.Root)
+	st = Stats{Files: len(l.files), Updated: len(c.todo), Removed: len(c.gone), TooLarge: l.tooLarge}
+	if len(c.todo)+len(c.gone) > 0 {
+		if len(c.todo) > maxOverlay {
+			x.Log("indexing %d files in %s", len(c.todo), x.Root)
 		}
-		if st.Failed, err = x.apply(ctx, todo, gone); err != nil {
+		if st.Failed, err = x.apply(ctx, c.todo, c.gone); err != nil {
 			return st, err
 		}
 		x.g = nil
 	}
-	var stale int
-	if err := x.db.QueryRowContext(ctx, "SELECT count(*) FROM file WHERE zok=0").Scan(&stale); err != nil {
-		return st, err
-	}
-	if stale > maxOverlay || full && (stale > 0 || len(gone) > 0) {
+	if c.text {
 		err = x.buildText(ctx)
 	}
 	return st, err
 }
+
+const readError = "read: "
 
 // apply parses files in parallel and writes them in one transaction.
 func (x *Index) apply(ctx context.Context, todo map[string]fileInfo, gone []int64) (failed int, err error) {
@@ -362,6 +396,7 @@ func (x *Index) apply(ctx context.Context, todo map[string]fileInfo, gone []int6
 		}
 		if p.err != nil {
 			failed++
+			x.Log("%s: %v", p.path, p.err)
 		}
 		if err := w.add(p); err != nil {
 			return 0, fmt.Errorf("%s: %w", p.path, err)
@@ -412,6 +447,7 @@ func newWriter(tx *sql.Tx) (*writer, error) {
 
 func (w *writer) remove(id int64) error {
 	for _, q := range []string{
+		"UPDATE sym SET stale=1 WHERE path=(SELECT path FROM file WHERE id=?)",
 		"DELETE FROM ft WHERE rowid IN (SELECT id FROM def WHERE file=?)", "DELETE FROM def WHERE file=?",
 		"DELETE FROM ref WHERE file=?", "DELETE FROM occ WHERE file=?", "DELETE FROM file WHERE id=?",
 	} {
@@ -446,6 +482,9 @@ func (w *writer) add(p *parsed) error {
 			return err
 		}
 		ids[i], _ = r.LastInsertId()
+		if p.text[i][0] == "" {
+			continue
+		}
 		if _, err := w.ft.Exec(ids[i], p.text[i][0], p.text[i][1], p.text[i][2]); err != nil {
 			return err
 		}
@@ -539,8 +578,17 @@ func (x *Index) Status(ctx context.Context) (string, error) {
 		}
 		return nil
 	})
+	conf, flags, err := x.Scope(ctx)
+	if err != nil {
+		return "", err
+	}
 	s := fmt.Sprintf("root %s\nfiles %d, definitions %d, reference groups %d\nSCIP: %d files, %d symbols\nchanged since the text index: %d files (searched live)\nparse failures: %d files (text search only)\nindex size %.1f MB\n",
 		x.Root, files, defs, refs, exact, syms, live, bad, float64(size)/1e6)
+	for from, sc := range map[string]Scope{ConfigName: conf, "shrews index": flags} {
+		if sc.String() != "" {
+			s += fmt.Sprintf("partial index (%s): %s\n", from, sc)
+		}
+	}
 	rows, err := x.db.QueryContext(ctx, "SELECT lang, count(*) FROM file WHERE lang<>'' GROUP BY 1 ORDER BY 2 DESC")
 	if err != nil {
 		return "", err

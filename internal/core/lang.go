@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"regexp"
@@ -108,14 +109,15 @@ func isIdent(t string) bool {
 }
 
 type walker struct {
-	lang  *ts.Language
-	name  string
-	src   []byte
-	defs  []Def
-	refs  map[refKey]*Ref
-	skip  map[uint32]bool // start bytes of names of definitions
-	calls map[uint32]bool // start bytes of names of call targets
-	body  int             // Dart: the definition that owns the next function_body
+	lang    *ts.Language
+	name    string
+	src     []byte
+	defs    []Def
+	refs    map[refKey]*Ref
+	skip    map[uint32]bool // start bytes of names of definitions
+	calls   map[uint32]bool // start bytes of names of call targets
+	tooDeep bool
+	body    int // Dart: the definition that owns the next function_body
 }
 
 type refKey struct {
@@ -234,7 +236,13 @@ func (w *walker) owner(n *ts.Node, name *ts.Node, parent int, impl string) strin
 	return ""
 }
 
-func (w *walker) walk(n *ts.Node, parent int, impl string) {
+const maxDepth = 20_000 // the program cannot recover from a full stack
+
+func (w *walker) walk(n *ts.Node, parent int, impl string, depth int) {
+	if depth > maxDepth {
+		w.tooDeep = true
+		return
+	}
 	t := n.Type(w.lang)
 	if t == "impl_item" {
 		if ty := w.leaf(w.field(n, "type")); ty != nil {
@@ -307,7 +315,7 @@ func (w *walker) walk(n *ts.Node, parent int, impl string) {
 		if w.name == "dart" && ch.Type(w.lang) == "function_body" {
 			owner = w.body
 		}
-		w.walk(ch, owner, impl)
+		w.walk(ch, owner, impl, depth+1)
 	}
 }
 
@@ -367,7 +375,10 @@ func parse(lang string, src []byte) (defs []Def, refs []Ref, err error) {
 			return nil, nil, e
 		}
 		w := &walker{lang: g(), name: lang, src: src, refs: map[refKey]*Ref{}, skip: map[uint32]bool{}, calls: map[uint32]bool{}, body: -1}
-		w.walk(tree.RootNode(), -1, "")
+		w.walk(tree.RootNode(), -1, "", 0)
+		if w.tooDeep {
+			return nil, nil, errors.New("the syntax tree is too deep")
+		}
 		defs = w.defs
 		for _, r := range w.refs {
 			refs = append(refs, *r)
