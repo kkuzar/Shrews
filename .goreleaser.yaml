@@ -1,5 +1,7 @@
 version: 2
 project_name: shrews
+before:
+  hooks: [make notices]
 builds:
   - main: ./cmd/shrews
     env: [CGO_ENABLED=0]
@@ -9,7 +11,7 @@ builds:
     goarch: [amd64, arm64]
 archives:
   - name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
-    files: [LICENSE, README.md]
+    files: [LICENSE, NOTICES.txt, README.md]
     format_overrides:
       - goos: windows
         formats: [zip]
