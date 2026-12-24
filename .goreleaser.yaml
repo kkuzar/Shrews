@@ -1,0 +1,28 @@
+version: 2
+project_name: shrews
+builds:
+  - main: ./cmd/shrews
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath, -tags=gotreesitter_no_copyleft]
+    ldflags: ["-s -w -X main.version={{ .Tag }}"]
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+archives:
+  - name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+checksum:
+  name_template: checksums.txt
+changelog:
+  use: github
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\(.+\))??!?:.+$'
+      order: 0
+    - title: Fixes
+      regexp: '^.*?fix(\(.+\))??!?:.+$'
+      order: 1
+    - title: Other
+      order: 9
