@@ -152,6 +152,10 @@ Index time: about 1 s for 1,500 files, 5 to 8 s for FFmpeg (10,279 files, 339 MB
 - On a very large repository (the Linux kernel, 98,000 files) each question takes about 0.7 s, and up to 4 s on a busy computer, because Shrews examines all files for changes. The symbol graph of the full kernel is too large for the view; give a focus or index a part.
 - Do not put the index on a network drive: SQLite locks are not reliable there.
 
+## Help to improve Shrews
+
+`shrews report` prints speed and hit rates from a local log. The log has only numbers, such as times and counts, and Shrews never sends it. `shrews report -delete` removes it, and `SHREWS_LOG=off` stops it.
+
 ## Develop
 
 ```sh

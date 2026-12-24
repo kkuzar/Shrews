@@ -44,6 +44,8 @@ index             make or update the index in .shrews/. It skips what .gitignore
                   include src/ | exclude *.gen.go | max-size 5MB
 scip [FILE...]    run the installed SCIP indexers, or import SCIP files, for [exact] answers
 status            show what the index holds
+report            show speed and hit rates from the local log. The log has only numbers and is never sent.
+                  -delete removes it; SHREWS_LOG=off stops it
 
 View and connect
 graph [FOCUS]     open the relationship view. -level dir|file|symbol -depth N -limit N -addr HOST:PORT
@@ -99,7 +101,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 	case "agents":
 		fmt.Fprintf(out, agents, "shrews "+strings.ReplaceAll(core.Usage, "\n", "\nshrews "), core.Labels)
 		return nil
-	case "s", "search", "find", "show", "refs", "calls", "index", "scip", "status", "graph", "mcp":
+	case "s", "search", "find", "show", "refs", "calls", "index", "scip", "status", "graph", "mcp", "report":
 	default:
 		return fmt.Errorf("unknown command %q; see `shrews help`", cmd)
 	}
@@ -112,6 +114,13 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 		return err
 	}
 	defer x.Close()
+	x.Version = versionText()
+	if cmd == "report" {
+		if len(args) == 1 && args[0] == "-delete" {
+			return x.DeleteLog()
+		}
+		return x.Report(out)
+	}
 	x.Log = func(f string, a ...any) { fmt.Fprintf(log, "shrews: "+f+"\n", a...) }
 	if cmd == "mcp" {
 		return serveMCP(ctx, x, in, out)
