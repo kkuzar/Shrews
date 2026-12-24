@@ -20,6 +20,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - run: go install github.com/scip-code/scip-go/cmd/scip-go@v0.2.10
       - run: make demo
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5

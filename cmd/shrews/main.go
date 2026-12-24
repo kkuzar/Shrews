@@ -128,7 +128,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 	}
 	switch cmd {
 	case "index":
-		fmt.Fprintf(out, "%d files: %d updated, %d removed, %d not parsed, in %s\n", st.Files, st.Updated, st.Removed, st.Failed, time.Since(t).Round(time.Millisecond))
+		fmt.Fprintf(out, "%d files: %d updated, %d removed, %d not parsed, in %s%s\n", st.Files, st.Updated, st.Removed, st.Failed, time.Since(t).Round(time.Millisecond), x.Note(ctx))
 		if st.TooLarge > 0 {
 			fmt.Fprintf(out, "%d files are larger than max-size and not in the index; see `shrews help`\n", st.TooLarge)
 		}

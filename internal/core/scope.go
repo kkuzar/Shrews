@@ -102,8 +102,8 @@ func (x *Index) Scope(ctx context.Context) (conf, flags Scope, err error) {
 	return conf, flags, err
 }
 
-// note reminds the reader of an empty answer that the index does not hold all files.
-func (x *Index) note(ctx context.Context) string {
+// Note reminds the reader that the index does not hold all files.
+func (x *Index) Note(ctx context.Context) string {
 	conf, flags, err := x.Scope(ctx)
 	s := strings.TrimSpace(conf.String() + " " + flags.String())
 	if err != nil || s == "" {

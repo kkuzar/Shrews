@@ -31,7 +31,7 @@ func TestCommands(t *testing.T) {
 	for _, c := range []struct{ args, want string }{
 		{"help", "shrews"}, {"", "Usage"}, {"version", "shrews "}, {"agents", "shrews refs NAME"},
 		{"show Alpha", "func Alpha() { Beta() }"}, {"index", "1 files: 0 updated"}, {"refs Beta", "in Alpha"}, {"status", "go 1"},
-		{"index -only b", "0 files: 0 updated, 1 removed"}, {"index", "0 files"}, {"s Alpha", "partial: only b"}, {"index -all", "1 files: 1 updated"}, {"index a.go -exclude x", "1 files"}, {"index -all", "1 files"},
+		{"index b", "(the index is partial: only b)"}, {"index", "0 files"}, {"s Alpha", "partial: only b"}, {"index -all", "1 files: 1 updated"}, {"index a.go -exclude x", "1 files"}, {"index -all", "1 files"},
 		{"graph -json", `"level":"dir"`}, {"graph Beta -json", `"level":"symbol"`}, {"graph -html " + page, "nodes"},
 	} {
 		var out bytes.Buffer

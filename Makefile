@@ -28,6 +28,7 @@ lint:
 	golangci-lint run --build-tags $(TAGS)
 
 demo: build # the graph page of the web site
+	-bin/shrews scip # exact edges, if scip-go is installed
 	bin/shrews graph -level file -html site/demo.html
 
 snapshot: # release archives in dist/, nothing is uploaded

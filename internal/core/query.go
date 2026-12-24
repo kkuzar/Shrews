@@ -165,7 +165,7 @@ func (x *Index) search(ctx context.Context, w io.Writer, q string, n int) error 
 		return err
 	}
 	if len(hits) == 0 {
-		fmt.Fprintln(w, "no match [text]"+x.note(ctx))
+		fmt.Fprintln(w, "no match [text]"+x.Note(ctx))
 		return nil
 	}
 	last := ""
@@ -197,7 +197,7 @@ func (x *Index) find(ctx context.Context, w io.Writer, q string, n int) error {
 		return err
 	}
 	if len(ds) == 0 {
-		fmt.Fprintln(w, "no match"+x.note(ctx))
+		fmt.Fprintln(w, "no match"+x.Note(ctx))
 	}
 	for _, d := range ds {
 		fmt.Fprintf(w, "%s %s\n", d.loc(), d.Sig)
@@ -293,7 +293,7 @@ func outline(w io.Writer, ds []Def) error {
 }
 
 func (x *Index) missing(ctx context.Context, w io.Writer, name string) error {
-	fmt.Fprintf(w, "no definition of %s%s\n", name, x.note(ctx))
+	fmt.Fprintf(w, "no definition of %s%s\n", name, x.Note(ctx))
 	_, base, ok := cutLast(name, ":")
 	if !ok {
 		base = name
@@ -422,7 +422,7 @@ func (x *Index) refs(ctx context.Context, w io.Writer, name string, n int) error
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "no use in the syntax trees; %d lines with this word [text]%s\n", len(hits), x.note(ctx))
+		fmt.Fprintf(w, "no use in the syntax trees; %d lines with this word [text]%s\n", len(hits), x.Note(ctx))
 		for _, h := range hits[:min(n, len(hits))] {
 			fmt.Fprintf(w, "%s:%d %s\n", h.Path, h.Line, short(h.Text))
 		}
