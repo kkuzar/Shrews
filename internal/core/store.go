@@ -35,20 +35,33 @@ CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE file(id INTEGER PRIMARY KEY, path TEXT UNIQUE, lang TEXT, size INT, mtime INT, zok INT DEFAULT 0, scip INT DEFAULT 0, err TEXT DEFAULT '');
 CREATE TABLE name(id INTEGER PRIMARY KEY, text TEXT UNIQUE);
 CREATE TABLE def(id INTEGER PRIMARY KEY, file INT, name TEXT, parent TEXT, kind TEXT, doc INT, line INT, end INT, sig TEXT);
-CREATE INDEX def_name ON def(name);
-CREATE INDEX def_file ON def(file);
 CREATE TABLE ref(name INT, file INT, def INT, call INT, lines TEXT);
-CREATE INDEX ref_name ON ref(name);
-CREATE INDEX ref_file ON ref(file);
-CREATE INDEX ref_def ON ref(def) WHERE def > 0;
 CREATE VIRTUAL TABLE ft USING fts5(name, path, body, content='', contentless_delete=1, tokenize='porter');
 CREATE TABLE sym(id INTEGER PRIMARY KEY, symbol TEXT UNIQUE, name TEXT, path TEXT DEFAULT '', line INT DEFAULT 0);
-CREATE INDEX sym_name ON sym(name);
 CREATE TABLE occ(sym INT, file INT, def INT, line INT);
-CREATE INDEX occ_sym ON occ(sym);
-CREATE INDEX occ_file ON occ(file);
-CREATE INDEX occ_def ON occ(def) WHERE def > 0;
 `
+
+// indexes are apart from the tables, because the first build is faster when it adds them at the end.
+var indexes = map[string]string{
+	"def_name": "def(name)",
+	"def_file": "def(file)",
+	"ref_name": "ref(name)",
+	"ref_file": "ref(file)",
+	"ref_def":  "ref(def) WHERE def > 0",
+	"sym_name": "sym(name)",
+	"occ_sym":  "occ(sym)",
+	"occ_file": "occ(file)",
+	"occ_def":  "occ(def) WHERE def > 0",
+}
+
+func addIndexes(tx *sql.Tx) error {
+	for name, on := range indexes {
+		if _, err := tx.Exec("CREATE INDEX " + name + " ON " + on); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // Index is an open index of one repository.
 type Index struct {
@@ -120,6 +133,9 @@ func (x *Index) migrate() error {
 	if _, err := tx.Exec(schema + fmt.Sprintf("PRAGMA user_version=%d;", schemaVersion)); err != nil {
 		return err
 	}
+	if err := addIndexes(tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -180,11 +196,45 @@ func (x *Index) list(ctx context.Context) (map[string]fileInfo, error) {
 
 type parsed struct {
 	fileInfo
-	lang string
-	src  []byte
-	defs []Def
-	refs []Ref
-	err  error
+	lang  string
+	defs  []Def
+	refs  []Ref
+	text  [][3]string // name, path and body words of each definition
+	lines []string    // line list of each reference
+	err   error
+}
+
+// read parses a file and prepares its rows, so that the one writer has little to do.
+func (x *Index) read(f fileInfo) *parsed {
+	p := &parsed{fileInfo: f}
+	src, err := os.ReadFile(x.path(f.path))
+	if p.err = err; err != nil || len(src) == 0 || isBinary(src) {
+		return p
+	}
+	if p.lang = langOf(f.path, src); p.lang != "" {
+		p.defs, p.refs, p.err = parse(p.lang, src)
+	}
+	if len(p.defs) == 0 {
+		// Documents and unsupported languages: the file is one block for `find`.
+		n := bytes.Count(src, []byte("\n")) + 1
+		p.defs = []Def{{Name: filepath.Base(p.path), Kind: "file", Doc: 1, Line: 1, End: n, endByte: len(src), Sig: firstText(src)}}
+	}
+	dir := split(p.path)
+	for _, d := range p.defs {
+		p.text = append(p.text, [3]string{split(d.Name + " " + d.Parent), dir, split(blockText(src, d))})
+	}
+	var b strings.Builder
+	for _, r := range p.refs {
+		b.Reset()
+		for i, l := range r.Lines {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(strconv.Itoa(l))
+		}
+		p.lines = append(p.lines, b.String())
+	}
+	return p
 }
 
 // Stats tells what an update did.
@@ -255,7 +305,7 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 func (x *Index) apply(ctx context.Context, todo map[string]fileInfo, gone []int64) (failed int, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	in, out := make(chan fileInfo), make(chan parsed, 64)
+	in, out := make(chan fileInfo), make(chan *parsed, 256)
 	go func() {
 		defer close(in)
 		for _, f := range todo {
@@ -270,12 +320,7 @@ func (x *Index) apply(ctx context.Context, todo map[string]fileInfo, gone []int6
 	for range runtime.GOMAXPROCS(0) {
 		wg.Go(func() {
 			for f := range in {
-				p := parsed{fileInfo: f}
-				if p.src, p.err = os.ReadFile(x.path(f.path)); p.err == nil && !isBinary(p.src) {
-					if p.lang = langOf(f.path, p.src); p.lang != "" {
-						p.defs, p.refs, p.err = parse(p.lang, p.src)
-					}
-				}
+				p := x.read(f)
 				select {
 				case out <- p:
 				case <-ctx.Done():
@@ -291,6 +336,17 @@ func (x *Index) apply(ctx context.Context, todo map[string]fileInfo, gone []int6
 		return 0, err
 	}
 	defer tx.Rollback() //nolint:errcheck // no effect after a commit
+	var old int
+	if err := tx.QueryRow("SELECT count(*) FROM file").Scan(&old); err != nil {
+		return 0, err
+	}
+	if old == 0 {
+		for name := range indexes {
+			if _, err := tx.Exec("DROP INDEX " + name); err != nil {
+				return 0, err
+			}
+		}
+	}
 	w, err := newWriter(tx)
 	if err != nil {
 		return 0, err
@@ -307,12 +363,17 @@ func (x *Index) apply(ctx context.Context, todo map[string]fileInfo, gone []int6
 		if p.err != nil {
 			failed++
 		}
-		if err := w.add(&p); err != nil {
+		if err := w.add(p); err != nil {
 			return 0, fmt.Errorf("%s: %w", p.path, err)
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return 0, err
+	}
+	if old == 0 {
+		if err := addIndexes(tx); err != nil {
+			return 0, err
+		}
 	}
 	if _, err := tx.Exec("INSERT INTO meta VALUES('gen',1) ON CONFLICT(k) DO UPDATE SET v=v+1"); err != nil {
 		return 0, err
@@ -378,24 +439,18 @@ func (w *writer) add(p *parsed) error {
 		return err
 	}
 	file, _ := r.LastInsertId()
-	if len(p.defs) == 0 && len(p.src) > 0 && !isBinary(p.src) {
-		// Documents and unsupported languages: the file is one block for `find`.
-		n := bytes.Count(p.src, []byte("\n")) + 1
-		p.defs = []Def{{Name: filepath.Base(p.path), Kind: "file", Doc: 1, Line: 1, End: n, endByte: len(p.src), Sig: firstText(p.src)}}
-	}
 	ids := make([]int64, len(p.defs))
-	dir := split(p.path)
 	for i, d := range p.defs {
 		r, err := w.def.Exec(file, d.Name, d.Parent, d.Kind, d.Doc, d.Line, d.End, d.Sig)
 		if err != nil {
 			return err
 		}
 		ids[i], _ = r.LastInsertId()
-		if _, err := w.ft.Exec(ids[i], split(d.Name+" "+d.Parent), dir, split(blockText(p.src, d))); err != nil {
+		if _, err := w.ft.Exec(ids[i], p.text[i][0], p.text[i][1], p.text[i][2]); err != nil {
 			return err
 		}
 	}
-	for _, f := range p.refs {
+	for i, f := range p.refs {
 		name, err := w.intern(f.Name)
 		if err != nil {
 			return err
@@ -404,14 +459,7 @@ func (w *writer) add(p *parsed) error {
 		if f.Def >= 0 {
 			def = ids[f.Def]
 		}
-		var b strings.Builder
-		for i, l := range f.Lines {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			b.WriteString(strconv.Itoa(l))
-		}
-		if _, err := w.ref.Exec(name, file, def, f.Call, b.String()); err != nil {
+		if _, err := w.ref.Exec(name, file, def, f.Call, p.lines[i]); err != nil {
 			return err
 		}
 	}

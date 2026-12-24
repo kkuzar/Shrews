@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sourcegraph/zoekt"
@@ -55,22 +57,37 @@ func (x *Index) buildText(ctx context.Context) error {
 	}
 	name := fmt.Sprintf("zoekt-%d", time.Now().UnixNano())
 	dir := filepath.Join(x.Root, dirName, name)
-	opts := index.Options{IndexDir: dir, DisableCTags: true, SizeMax: maxFileSize, RepositoryDescription: zoekt.Repository{Name: filepath.Base(x.Root)}}
+	// LargeFiles: without it Zoekt silently leaves out files with many different trigrams.
+	opts := index.Options{IndexDir: dir, DisableCTags: true, SizeMax: maxFileSize, ShardMax: 24 << 20, Parallelism: runtime.GOMAXPROCS(0) / 2, LargeFiles: []string{"**"}, RepositoryDescription: zoekt.Repository{Name: filepath.Base(x.Root)}}
 	opts.SetDefaults()
 	b, err := index.NewBuilder(opts)
 	if err != nil {
 		return err
 	}
-	for _, f := range files {
-		src, err := os.ReadFile(x.path(f.path))
-		if err == nil {
-			err = b.AddFile(f.path, src)
-		} else if os.IsNotExist(err) {
-			err = nil
+	for part := range slices.Chunk(files, 256) {
+		docs := make([]index.Document, len(part))
+		errs := make([]error, len(part))
+		var wg sync.WaitGroup
+		for i, f := range part {
+			wg.Go(func() {
+				docs[i].Name = f.path
+				if docs[i].Content, errs[i] = os.ReadFile(x.path(f.path)); errs[i] == nil {
+					index.DetermineLanguageIfUnknown(&docs[i]) // the slow step of Add
+				}
+			})
 		}
-		if err = firstErr(err, ctx.Err()); err != nil {
-			b.Abort()
-			return firstErr(err, os.RemoveAll(dir))
+		wg.Wait()
+		for i, d := range docs {
+			err := errs[i]
+			if err == nil {
+				err = b.Add(d)
+			} else if os.IsNotExist(err) {
+				err = nil
+			}
+			if err = firstErr(err, ctx.Err()); err != nil {
+				b.Abort()
+				return firstErr(err, os.RemoveAll(dir))
+			}
 		}
 	}
 	if err := b.Finish(); err != nil {

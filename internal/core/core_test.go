@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +166,19 @@ func TestAnswersFollowEdits(t *testing.T) {
 	has(t, ask(t, x, "s", "Renamed"), "store/store.go", "new.go")
 	if d, _ := filepath.Glob(filepath.Join(x.Root, dirName, "zoekt-*")); len(d) != 1 {
 		t.Errorf("old text index stays: %v", d)
+	}
+}
+
+func TestLargeFile(t *testing.T) {
+	x := setup(t)
+	var b strings.Builder
+	for i := range 60_000 { // more different trigrams than the default limit of Zoekt
+		b.WriteString(strconv.FormatInt(int64(i)*7919+1_000_000, 36) + "\n")
+	}
+	write(t, x.Root, "big.txt", b.String()+"needle_in_big\n")
+	for _, full := range []bool{false, true} { // from memory, then from the shards
+		update(t, x, full)
+		has(t, ask(t, x, "s", "needle_in_big"), "big.txt\n  60001 ")
 	}
 }
 
