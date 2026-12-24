@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shrews relationship view</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light dark;--bg:#f4f3ee;--panel:#fbfaf6;--ink:#1d1f1b;--muted:#62665b;--line:#d5d3c8;--grid:#e6e4da;--accent:#a93f1b;--use:#a93f1b;--used:#1f6f8b;--edge:#77796e;
+--c0:#2a78d6;--c1:#eb6834;--c2:#17966a;--c3:#c48a00;--c4:#d4568a;--c5:#3c7a12;--c6:#5a49b8;--c7:#c93b3a;--cx:#8c8e84}
+@media (prefers-color-scheme:dark){:root{--bg:#131512;--panel:#1b1e19;--ink:#e5e4da;--muted:#9a9e90;--line:#33372f;--grid:#1f221d;--accent:#ee8a5e;--use:#ee8a5e;--used:#63bcd8;--edge:#8b8f81;
+--c0:#4d93ea;--c1:#e06a38;--c2:#27ad7f;--c3:#d19a14;--c4:#df6b98;--c5:#5fa332;--c6:#9a8cec;--c7:#e66767;--cx:#72756b}}
+*{box-sizing:border-box} [hidden]{display:none!important} html,body{margin:0;height:100%;overflow:hidden}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:13px/1.4 system-ui,sans-serif}
+button,input,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:4px 9px;min-height:28px}
+button{cursor:pointer} button:hover{border-color:var(--muted)} :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+header{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);background:var(--panel)}
+h1{font-size:14px;margin:0;display:flex;gap:7px;align-items:baseline;min-width:0}
+h1 span{color:var(--muted);font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:24ch} .seg{display:inline-flex}
+.seg button{border-radius:0;margin-left:-1px} .seg button:first-child{border-radius:3px 0 0 3px;margin:0} .seg button:last-child{border-radius:0 3px 3px 0}
+.seg button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)} label{color:var(--muted);display:inline-flex;gap:5px;align-items:center}
+label select{color:var(--ink)} #find{position:relative;flex:1 1 180px;max-width:380px;margin-left:auto} #q{width:100%}
+#results{position:absolute;top:100%;left:0;right:0;z-index:20;margin:2px 0 0;padding:3px;list-style:none;background:var(--panel);border:1px solid var(--muted);border-radius:3px;max-height:50vh;overflow:auto}
+#results li{padding:4px 7px;cursor:pointer;border-radius:2px;overflow-wrap:anywhere} #results li small{display:block;color:var(--muted)}
+#results li[aria-selected=true]{background:var(--grid);box-shadow:inset 3px 0 var(--accent)}
+#status{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:3px 10px;border-bottom:1px solid var(--line);color:var(--muted);font-size:12px;min-height:29px}
+#status button{min-height:21px;padding:0 7px} #trunc{color:var(--accent)} main{position:relative;flex:1;min-height:0}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab} canvas:focus-visible{outline-offset:-3px}
+#tip{position:absolute;z-index:8;pointer-events:none;background:var(--ink);color:var(--bg);padding:5px 8px;border-radius:3px;max-width:min(340px,90%);overflow-wrap:anywhere;font-size:12px;white-space:pre-line}
+#legend{position:absolute;left:8px;bottom:8px;z-index:4;background:var(--panel);border:1px solid var(--line);border-radius:3px;padding:4px 9px;max-width:min(270px,70%);max-height:60%;overflow:auto;font-size:12px}
+#legend summary{cursor:pointer} #legend ul{list-style:none;margin:5px 0 3px;padding:0} #legend li{display:flex;gap:7px;align-items:center;overflow-wrap:anywhere}
+.dot{flex:none;width:9px;height:9px;border-radius:50%} .ln{flex:none;width:22px;border-top:2px solid var(--edge)}
+#zoom{position:absolute;right:8px;bottom:8px;z-index:4;display:flex;gap:4px}
+aside{position:absolute;z-index:6;top:0;right:0;bottom:0;width:min(400px,46%);overflow:auto;background:var(--panel);border-left:1px solid var(--line);padding:10px 12px 20px}
+aside h2{font-size:14px;margin:0 36px 2px 0;overflow-wrap:anywhere;font-family:ui-monospace,Menlo,monospace}
+aside h3{font-size:12px;margin:14px 0 4px;padding-bottom:3px;border-bottom:2px solid var(--line)} aside p{margin:2px 0;color:var(--muted);overflow-wrap:anywhere}
+aside ul{list-style:none;margin:0;padding:0;max-height:30vh;overflow:auto}
+aside li button{display:flex;gap:7px;align-items:baseline;width:100%;text-align:left;border:0;background:none;padding:2px 3px;min-height:23px;overflow-wrap:anywhere}
+aside li button:hover{background:var(--grid)} aside li small{margin-left:auto;color:var(--muted);white-space:nowrap} #close{position:absolute;right:8px;top:8px}
+#src{margin:0;overflow:auto;background:var(--bg);border:1px solid var(--line);padding:6px 0;max-height:60vh;tab-size:4} #src div{white-space:pre;padding-right:8px}
+#src i{display:inline-block;width:5.5ch;margin-right:10px;text-align:right;color:var(--muted);font-style:normal;user-select:none}
+#msg{position:absolute;z-index:7;left:50%;top:45%;transform:translate(-50%,-50%);width:min(380px,calc(100% - 30px));background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);padding:12px 14px;overflow-wrap:anywhere}
+#msg p{margin:0 0 8px}
+@media (max-width:640px){
+ aside{top:auto;left:0;width:auto;height:56%;border-left:0;border-top:2px solid var(--line)}
+ #find{flex-basis:100%;max-width:none;order:9}
+ h1 span{max-width:14ch}
+}
+</style>
+</head>
+<body>
+<header>
+ <h1>Shrews <span id="root"></span></h1>
+ <div class="seg server" id="levels" role="group" aria-label="Level">
+  <button data-level="dir">Folders</button><button data-level="file">Files</button><button data-level="symbol">Symbols</button>
+ </div>
+ <div class="seg" id="views" role="group" aria-label="View">
+  <button data-view="graph">Graph</button><button data-view="matrix">Matrix</button>
+ </div>
+ <label class="server">Depth <select id="depth"><option>1</option><option>2</option><option>3</option></select></label>
+ <label>Colour by <select id="color"><option value="folder">folder</option><option value="lang">language</option></select></label>
+ <div id="find">
+  <input id="q" type="search" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list" aria-label="Search by name or path" placeholder="Search names and paths  ( / )" autocomplete="off" spellcheck="false">
+  <ul id="results" role="listbox" hidden></ul>
+ </div>
+</header>
+<div id="status"><span id="count" role="status"></span><span id="focusbox" hidden>Focus: <code id="focusname"></code> <button id="clear">Clear</button></span><span id="trunc" hidden></span></div>
+<main>
+ <canvas id="cv" tabindex="0"></canvas>
+ <details id="legend"><summary>Legend</summary><ul id="keys"></ul></details>
+ <div id="zoom"><button id="zout" aria-label="Zoom out">−</button><button id="zin" aria-label="Zoom in">+</button><button id="fit">Fit</button></div>
+ <div id="tip" hidden></div>
+ <div id="msg" role="alert" hidden></div>
+ <aside id="side" aria-label="Details" hidden></aside>
+</main>
+<script id="data" type="application/json">null</script>
+<script>
+"use strict"; const $ = id => document.getElementById(id); const cv = $("cv"), ctx = cv.getContext("2d"), tip = $("tip"), side = $("side"); let embedded = null;
+try { embedded = JSON.parse($("data").textContent); } catch (e) { embedded = undefined; }
+const isStatic = embedded !== null; const S = {level: "dir", focus: "", depth: 1, view: "graph", color: "folder"};
+let G = {nodes: [], edges: []}, byId = new Map(), groups = [], order = [], cells = new Map();
+let W = 0, H = 0, cam = {x: 0, y: 0, k: 1}, mx = {x: 0, y: 0, s: 16}, cursor = null;
+let hover = null, sel = null, alpha = 0, frame = 0, moved = false, loadSeq = 0, srcSeq = 0, C = {};
+
+function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+function theme() {
+  const cs = getComputedStyle(document.documentElement);
+  for (const n of "bg panel ink muted line grid accent use used edge c0 c1 c2 c3 c4 c5 c6 c7 cx".split(" ")) C[n] = cs.getPropertyValue("--" + n).trim();
+}
+const short = n => n.kind === "dir" || n.kind === "file" ? (n.name.split("/").filter(Boolean).pop() || n.name) : n.name;
+const where = n => n.line ? n.file + ":" + n.line : (n.file || n.name); const groupKey = n => {
+  if (S.color === "lang") return n.lang || "unknown";
+  const p = (n.file || n.name || "").replace(/^\.\//, ""), i = p.indexOf("/");
+  return i > 0 ? p.slice(0, i) : (n.kind === "dir" ? p || "." : "(top level)");
+};
+
+// ---- data
+function setGraph(g) {
+  const nodes = (g.nodes || []).map(n => Object.assign({}, n, {name: String(n.name), file: String(n.file || ""), out_: [], in_: [], vx: 0, vy: 0}));
+  byId = new Map(nodes.map(n => [n.id, n])); const edges = []; for (const e of g.edges || []) {
+    const a = byId.get(e.s), b = byId.get(e.t); if (!a || !b) continue; const l = {a, b, n: e.n || 1, p: e.p === "exact" ? "exact" : "syntax"};
+    edges.push(l); a.out_.push(l); b.in_.push(l);
+  }
+  G = {root: g.root || "", level: g.level || S.level, truncated: !!g.truncated, nodes, edges}; cells = new Map(edges.map(l => [l.a.id + " " + l.b.id, l]));
+  for (const n of nodes) n.r = Math.min(22, 3.5 + 1.7 * Math.sqrt(n.in || n.in_.length)); hover = sel = cursor = null; side.hidden = true; tip.hidden = true;
+  regroup(); nodes.slice().sort((a, b) => a.group.localeCompare(b.group)).forEach((n, i) => {
+    const r = 14 * Math.sqrt(i + .5), t = i * 2.39996; n.x = r * Math.cos(t); n.y = r * Math.sin(t);
+  }); G.big = nodes.slice().sort((a, b) => b.r - a.r || b.out_.length - a.out_.length); $("root").textContent = G.root;
+  document.title = (G.root ? G.root + " · " : "") + "Shrews relationship view";
+  const unit = {dir: "folders", file: "files", symbol: "symbols"}[G.level] || "nodes";
+  $("count").textContent = nodes.length + " " + unit + ", " + edges.length + " relationships"; $("trunc").hidden = !G.truncated;
+  $("trunc").textContent = isStatic ? "Truncated: this export holds only part of the graph." : "Truncated: only part of the graph is shown. Search or double-click to narrow it.";
+  syncControls(); moved = false; alpha = nodes.length ? 1 : 0; const t0 = performance.now();
+  for (let i = 0; i < 90 && alpha > 0 && performance.now() - t0 < 150; i++) tick(); fit(); matrixHome(); draw();
+  if (!nodes.length) message("No " + unit + " to show" + (S.focus ? " for this focus." : ". The index may be empty."), S.focus && !isStatic ? ["Clear focus", () => go({focus: ""})] : null);
+  else message();
+}
+function regroup() {
+  const count = new Map(); for (const n of G.nodes) { n.group = groupKey(n); count.set(n.group, (count.get(n.group) || 0) + 1); }
+  groups = [...count.keys()].sort((a, b) => count.get(b) - count.get(a) || a.localeCompare(b));
+  for (const n of G.nodes) n.ci = Math.min(groups.indexOf(n.group), 8);
+  order = G.nodes.slice().sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name)); order.forEach((n, i) => n.row = i); legend();
+}
+const colorOf = n => n.ci < 8 ? C["c" + n.ci] : C.cx;
+function legend() {
+  const ul = $("keys"); ul.textContent = ""; const item = (cls, color, text, dash) => {
+    const li = el("li"), m = el("span", null, cls); if (color) m.style.background = color; if (dash) m.style.borderTopStyle = "dashed";
+    li.append(m, el("span", text)); ul.append(li);
+  }; groups.slice(0, 8).forEach((g, i) => item("dot", "var(--c" + i + ")", g));
+  if (groups.length > 8) item("dot", "var(--cx)", "Other (" + (groups.length - 8) + " more)"); if (S.view === "graph") {
+    item("ln", null, "Exact: from a compiler-grade index"); item("ln", null, "Syntax: name match only, may be wrong", true);
+    ul.append(el("li", "Arrows point from the user to what it uses. Bigger dots are used more."));
+  } else {
+    ul.append(el("li", "A filled cell means the row uses the column. Solid: exact. Hollow with a slash: syntax name match. Darker: more uses."));
+  }
+}
+
+// ---- force layout (Barnes-Hut)
+function quad(x, y, size) { return {x, y, size, mass: 0, cx: 0, cy: 0, body: null, kids: null}; }
+function insert(q, n, depth) {
+  q.cx = (q.cx * q.mass + n.x) / (q.mass + 1); q.cy = (q.cy * q.mass + n.y) / (q.mass + 1); q.mass++; if (q.mass === 1) { q.body = n; return; }
+  if (depth > 18) return; const h = q.size / 2; const put = b => {
+    const i = (b.x >= q.x + h ? 1 : 0) + (b.y >= q.y + h ? 2 : 0);
+    insert(q.kids[i] || (q.kids[i] = quad(q.x + (i & 1) * h, q.y + (i >> 1) * h, h)), b, depth + 1);
+  }; if (!q.kids) { q.kids = [null, null, null, null]; put(q.body); q.body = null; }
+  put(n);
+}
+function repel(q, n) {
+  let dx = q.cx - n.x, dy = q.cy - n.y, d2 = dx * dx + dy * dy; if (!q.kids || q.size * q.size < .8 * d2) {
+    const mass = q.body === n ? q.mass - 1 : q.mass; if (!mass) return; if (d2 < 1) { dx = Math.random() - .5; dy = Math.random() - .5; d2 = 1; }
+    const f = -220 * alpha * mass / Math.max(d2, 60); n.vx += dx * f; n.vy += dy * f; return;
+  }
+  for (const k of q.kids) if (k) repel(k, n);
+}
+function tick() {
+  const N = G.nodes; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of N) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); }
+  const root = quad(x0, y0, Math.max(x1 - x0, y1 - y0, 1) + 1); for (const n of N) insert(root, n, 0);
+  for (const n of N) { repel(root, n); n.vx -= n.x * .05 * alpha; n.vy -= n.y * .05 * alpha; }
+  for (const {a, b} of G.edges) {
+    if (a === b) continue; const da = a.in_.length + a.out_.length, db = b.in_.length + b.out_.length;
+    const dx = b.x + b.vx - a.x - a.vx, dy = b.y + b.vy - a.y - a.vy, d = Math.hypot(dx, dy) || 1;
+    const f = (d - 45 - a.r - b.r) / d * alpha / Math.min(da, db), w = da / (da + db);
+    b.vx -= dx * f * w; b.vy -= dy * f * w; a.vx += dx * f * (1 - w); a.vy += dy * f * (1 - w);
+  }
+  for (const n of N) {
+    if (n.fixed) { n.vx = n.vy = 0; continue; }
+    n.vx *= .6; n.vy *= .6; const v = Math.hypot(n.vx, n.vy), cap = v > 40 ? 40 / v : 1; n.x += n.vx * cap; n.y += n.vy * cap;
+  }
+  alpha *= .976; if (alpha < .006) alpha = 0;
+}
+
+// ---- drawing: frames are only requested while something changes
+function draw() { if (!frame) frame = requestAnimationFrame(render); }
+function render() {
+  frame = 0; if (alpha > 0 && S.view === "graph") { tick(); if (!moved) fit(); draw(); }
+  const dpr = window.devicePixelRatio || 1; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  if (S.view === "matrix") drawMatrix(); else drawGraph();
+}
+const sx = n => n.x * cam.k + cam.x, sy = n => n.y * cam.k + cam.y; const rad = n => Math.max(2.2, n.r * Math.min(1.6, Math.max(cam.k, .35)));
+function drawGrid() {
+  let step = 32 * cam.k; while (step < 24) step *= 4; ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.beginPath();
+  for (let x = ((cam.x % step) + step) % step; x < W; x += step) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+  for (let y = ((cam.y % step) + step) % step; y < H; y += step) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+  ctx.stroke();
+}
+function drawEdges(list, color, a, arrows) {
+  ctx.strokeStyle = ctx.fillStyle = color; ctx.globalAlpha = a; for (const dashed of [false, true]) for (const heavy of [false, true]) {
+    ctx.setLineDash(dashed ? [5, 4] : []); ctx.lineWidth = heavy && a > .2 ? 2.2 : 1; ctx.beginPath(); let i = 0; for (const l of list) {
+      if ((l.p !== "exact") !== dashed || (l.n > 3) !== heavy || l.a === l.b) continue; ctx.moveTo(sx(l.a), sy(l.a)); ctx.lineTo(sx(l.b), sy(l.b));
+      if (++i % 200 === 0) { ctx.stroke(); ctx.beginPath(); }
+    }
+    ctx.stroke();
+  }
+  ctx.setLineDash([]); if (!arrows) return; ctx.beginPath(); const size = Math.max(4, Math.min(8, 6 * cam.k)); for (const l of list) {
+    const x = sx(l.b), y = sy(l.b), dx = x - sx(l.a), dy = y - sy(l.a), d = Math.hypot(dx, dy); if (d < 2 * size || x < 0 || y < 0 || x > W || y > H) continue;
+    const ux = dx / d, uy = dy / d, tx = x - ux * (rad(l.b) + 1), ty = y - uy * (rad(l.b) + 1); ctx.moveTo(tx, ty);
+    ctx.lineTo(tx - ux * size - uy * size * .5, ty - uy * size + ux * size * .5); ctx.lineTo(tx - ux * size + uy * size * .5, ty - uy * size - ux * size * .5);
+  }
+  ctx.fill();
+}
+function drawGraph() {
+  drawGrid(); const at = hover || sel; const near = at && new Set([at, ...at.in_.map(l => l.a), ...at.out_.map(l => l.b)]); const dense = G.edges.length > 800;
+  drawEdges(G.edges, C.edge, at ? .07 : dense ? .16 : .65, !at && (!dense || cam.k > 1.2));
+  if (at) { drawEdges(at.in_, C.used, 1, true); drawEdges(at.out_, C.use, 1, true); }
+  for (const n of G.nodes) {
+    ctx.globalAlpha = near && !near.has(n) ? .18 : 1; ctx.fillStyle = colorOf(n); ctx.strokeStyle = C.bg; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(sx(n), sy(n), rad(n), 0, 7); ctx.fill(); ctx.stroke();
+    if (n === sel || n === at) { ctx.strokeStyle = C.ink; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(sx(n), sy(n), rad(n) + 3, 0, 7); ctx.stroke(); }
+  }
+  // labels: most important first, skipped when they would overlap
+  ctx.globalAlpha = 1; ctx.font = "11px ui-monospace,Menlo,monospace"; ctx.textBaseline = "middle";
+  ctx.lineWidth = 3; ctx.strokeStyle = C.bg; ctx.fillStyle = C.ink; ctx.lineJoin = "round";
+  const placed = [], list = at ? [at, ...[...near].filter(n => n !== at).sort((a, b) => b.r - a.r)] : G.big;
+  const limit = G.nodes.length < 60 ? 60 : Math.round((W < 640 ? 22 : 60) * Math.max(1, cam.k * cam.k)); for (const n of list) {
+    if (placed.length >= limit) break; const x = sx(n), y = sy(n); if (x < -20 || y < 0 || x > W + 20 || y > H) continue;
+    let t = short(n); if (t.length > 32) t = t.slice(0, 31) + "…"; const w = ctx.measureText(t).width;
+    let lx = x + rad(n) + 4; if (lx + w > W - 2) lx = x - rad(n) - 4 - w; const box = [lx - 2, y - 7, lx + w + 2, y + 7];
+    if (n !== at && placed.some(p => box[0] < p[2] && box[2] > p[0] && box[1] < p[3] && box[3] > p[1])) continue;
+    placed.push(box); ctx.strokeText(t, lx, y); ctx.fillText(t, lx, y);
+  }
+}
+
+// ---- matrix
+const pad = () => ({l: Math.min(190, W * .34), t: Math.min(140, H * .28)});
+function matrixHome() {
+  const p = pad(); mx = {x: 0, y: 0, s: Math.max(12, Math.min(26, Math.min(W - p.l, H - p.t - 45) / (order.length || 1)))};
+}
+function clampMatrix() {
+  const p = pad(), size = order.length * mx.s; mx.x = Math.max(0, Math.min(mx.x, size - (W - p.l) + 30));
+  mx.y = Math.max(0, Math.min(mx.y, size - (H - p.t) + 50));
+}
+function cellAt(px, py) {
+  const p = pad(), c = Math.floor((px - p.l + mx.x) / mx.s), r = Math.floor((py - p.t + mx.y) / mx.s);
+  const row = py >= p.t ? order[r] : null, col = px >= p.l ? order[c] : null; return row || col ? {row, col} : null;
+}
+function drawMatrix() {
+  clampMatrix(); const p = pad(), s = mx.s, N = order.length, X = i => p.l + i * s - mx.x, Y = i => p.t + i * s - mx.y;
+  const i0 = Math.max(0, Math.floor(mx.x / s)), i1 = Math.min(N, Math.ceil((mx.x + W - p.l) / s));
+  const j0 = Math.max(0, Math.floor(mx.y / s)), j1 = Math.min(N, Math.ceil((mx.y + H - p.t) / s)); const at = cursor || (sel && {row: sel, col: sel});
+  ctx.save(); ctx.beginPath(); ctx.rect(p.l, p.t, W - p.l, H - p.t); ctx.clip(); ctx.fillStyle = C.grid;
+  for (let i = 0; i < N; i++) ctx.fillRect(X(i), Y(i), s, s); if (at && at.row) ctx.fillRect(p.l, Y(at.row.row), X(N) - p.l, s);
+  if (at && at.col) ctx.fillRect(X(at.col.row), p.t, s, Y(N) - p.t); ctx.strokeStyle = C.line; ctx.lineWidth = 1; for (let i = 0; i <= N; i++) {
+    const edge = i === 0 || i === N || order[i].group !== order[i - 1].group; if (!edge && s < 9) continue;
+    ctx.strokeStyle = edge ? C.muted : C.line; ctx.beginPath();
+    ctx.moveTo(X(i), p.t); ctx.lineTo(X(i), Y(N)); ctx.moveTo(p.l, Y(i)); ctx.lineTo(X(N), Y(i)); ctx.stroke();
+  }
+  const g = s > 4 ? 1 : 0; for (const l of G.edges) {
+    const r = l.a.row, c = l.b.row; if (r < j0 || r >= j1 || c < i0 || c >= i1) continue; const x = X(c) + g, y = Y(r) + g, w = Math.max(1, s - 2 * g);
+    ctx.globalAlpha = Math.min(1, .5 + Math.log2(l.n) * .12); ctx.fillStyle = ctx.strokeStyle = colorOf(l.a);
+    if (l.p === "exact" || s < 7) ctx.fillRect(x, y, w, w);
+    else { ctx.lineWidth = 1.5; ctx.strokeRect(x + .5, y + .5, w - 1, w - 1); ctx.beginPath(); ctx.moveTo(x, y + w); ctx.lineTo(x + w, y); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore(); ctx.font = "11px ui-monospace,Menlo,monospace"; ctx.textBaseline = "middle";
+  const fitText = (t, w) => { if (ctx.measureText(t).width <= w) return t; while (t.length > 2 && ctx.measureText("…" + t).width > w) t = t.slice(1); return "…" + t; };
+  const every = Math.max(1, Math.ceil(11 / s)); ctx.save(); ctx.beginPath(); ctx.rect(0, p.t, p.l, H - p.t); ctx.clip(); ctx.textAlign = "right";
+  for (let j = j0; j < j1; j++) {
+    const n = order[j], on = at && at.row === n; if (!on && j % every) continue;
+    ctx.fillStyle = on ? C.accent : C.ink; ctx.fillText(fitText(n.name, p.l - 16), p.l - 10, Y(j) + s / 2);
+    ctx.fillStyle = colorOf(n); ctx.fillRect(p.l - 6, Y(j) + 1, 4, Math.max(1, s - 2));
+  }
+  ctx.restore(); ctx.save(); ctx.beginPath(); ctx.rect(p.l, 0, W - p.l, p.t); ctx.clip(); ctx.textAlign = "left"; for (let i = i0; i < i1; i++) {
+    const n = order[i], on = at && at.col === n; ctx.fillStyle = colorOf(n); ctx.fillRect(X(i) + 1, p.t - 6, Math.max(1, s - 2), 4);
+    if (!on && i % every) continue; ctx.save(); ctx.translate(X(i) + s / 2, p.t - 10); ctx.rotate(-Math.PI / 2);
+    ctx.fillStyle = on ? C.accent : C.ink; ctx.fillText(fitText(n.name, p.t - 16), 0, 0); ctx.restore();
+  }
+  ctx.restore(); ctx.fillStyle = C.muted; ctx.textAlign = "left"; ctx.fillText("rows use columns", 8, 14); ctx.textAlign = "start";
+}
+
+// ---- camera
+function fit() {
+  if (S.view === "matrix") {
+    const p = pad(); mx = {x: 0, y: 0, s: Math.max(1.5, Math.min(30, Math.min(W - p.l - 10, H - p.t - 45) / (order.length || 1)))}; return;
+  }
+  if (!G.nodes.length) return; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of G.nodes) { x0 = Math.min(x0, n.x - n.r); y0 = Math.min(y0, n.y - n.r); x1 = Math.max(x1, n.x + n.r); y1 = Math.max(y1, n.y + n.r); }
+  const wide = W > 640; const vw = W - (!side.hidden && wide ? side.offsetWidth : 0), vh = H - (!side.hidden && !wide ? side.offsetHeight : 0);
+  const right = W < 640 ? 50 : 110; cam.k = Math.min(1.8, Math.max(.03, Math.min((vw - right - 24) / (x1 - x0 || 1), (vh - 80) / (y1 - y0 || 1))));
+  cam.x = (vw - right + 24) / 2 - (x0 + x1) / 2 * cam.k; cam.y = vh / 2 - 8 - (y0 + y1) / 2 * cam.k;
+}
+function zoom(f, px = W / 2, py = H / 2) {
+  moved = true; if (S.view === "matrix") {
+    const p = pad(), s = Math.max(1.5, Math.min(40, mx.s * f)), r = s / mx.s, ax = Math.max(0, px - p.l), ay = Math.max(0, py - p.t);
+    mx = {s, x: (mx.x + ax) * r - ax, y: (mx.y + ay) * r - ay};
+  } else {
+    const k = Math.max(.03, Math.min(6, cam.k * f)), r = k / cam.k; cam = {k, x: px - (px - cam.x) * r, y: py - (py - cam.y) * r};
+  }
+  draw();
+}
+function pan(dx, dy) {
+  moved = true; if (S.view === "matrix") { mx.x -= dx; mx.y -= dy; clampMatrix(); } else { cam.x += dx; cam.y += dy; }
+  draw();
+}
+function reveal(n) {
+  moved = true; if (S.view === "matrix") {
+    const p = pad(); mx.y = n.row * mx.s - (H - p.t) / 3; mx.x = n.row * mx.s - (W - p.l) / 3;
+  } else {
+    const wide = W > 640, vw = W - (!side.hidden && wide ? side.offsetWidth : 0), vh = H - (!side.hidden && !wide ? side.offsetHeight : 0);
+    const x = sx(n), y = sy(n); if (x < 30 || y < 30 || x > vw - 40 || y > vh - 30) { cam.x += vw / 2 - x; cam.y += vh / 2 - y; }
+  }
+  draw();
+}
+
+// ---- side panel
+function neighbours(title, list, key, color) {
+  const h = el("h3", title + " (" + list.length + ")"); h.style.borderColor = color; side.append(h);
+  if (!list.length) { side.append(el("p", "None in this view.")); return; }
+  const ul = el("ul"); for (const l of list.slice().sort((a, b) => b.n - a.n).slice(0, 200)) {
+    const n = l[key], li = el("li"), b = el("button"), dot = el("span", null, "dot"); dot.style.background = "var(--c" + (n.ci < 8 ? n.ci : "x") + ")";
+    b.title = where(n); b.append(dot, el("span", n.name, "mono"), el("small", (l.n > 1 ? l.n + "× " : "") + (l.p === "exact" ? "exact" : "syntax")));
+    b.onclick = () => select(n, true); li.append(b); ul.append(li);
+  }
+  side.append(ul); if (list.length > 200) side.append(el("p", "First 200 shown."));
+}
+function select(n, center) {
+  sel = n; cursor = null; tip.hidden = true; side.textContent = ""; side.scrollTop = 0; side.hidden = !n; const seq = ++srcSeq; draw(); if (!n) return;
+  const close = el("button", "×"); close.id = "close"; close.setAttribute("aria-label", "Close details"); close.onclick = () => { select(null); cv.focus(); };
+  side.append(close, el("h2", n.name), el("p", (n.kind || "node") + (n.lang ? " · " + n.lang : "")));
+  side.append(el("p", where(n) + (n.end > n.line && n.line ? "–" + n.end : ""), "mono"));
+  side.append(el("p", "Index totals: used by " + (n.in || 0) + ", uses " + (n.out || 0) + ".")); if (!isStatic) {
+    const b = el("button", G.level === "dir" ? "Open files in this folder" : G.level === "file" ? "Open symbols in this file" : "Focus on this symbol");
+    b.onclick = () => drill(n); side.append(b);
+  }
+  neighbours("Callers", n.in_, "a", "var(--used)"); neighbours("Callees", n.out_, "b", "var(--use)"); if (center) reveal(n);
+  if (isStatic || G.level !== "symbol") return; const status = el("p", "Loading source…"); side.append(el("h3", "Source"), status);
+  api("api/source?id=" + encodeURIComponent(n.id)).then(r => {
+    if (seq !== srcSeq) return; const pre = el("div", null, "mono"); pre.id = "src"; pre.tabIndex = 0;
+    const lines = String(r.text || "").replace(/\n$/, "").split("\n");
+    lines.slice(0, 500).forEach((t, i) => { const d = el("div"); d.append(el("i", (r.line || 1) + i), document.createTextNode(t)); pre.append(d); });
+    status.replaceWith(pre); if (lines.length > 500) side.append(el("p", "First 500 lines shown."));
+  }).catch(e => { if (seq === srcSeq) status.textContent = "Source unavailable: " + e.message; });
+}
+
+// ---- navigation and loading
+async function api(url) {
+  let res; try { res = await fetch(url); } catch (e) { throw new Error("cannot reach the Shrews server"); }
+  let body = null; try { body = await res.json(); } catch (e) {}
+  if (!res.ok) throw new Error((body && body.error) || "request failed with status " + res.status);
+  if (!body) throw new Error("the server sent an unreadable response"); return body;
+}
+function message(text, action) {
+  const m = $("msg"); m.textContent = ""; m.hidden = !text; if (!text) return; m.append(el("p", text));
+  if (action) { const b = el("button", action[0]); b.onclick = action[1]; m.append(b); }
+}
+async function load() {
+  const seq = ++loadSeq; syncControls(); message("Loading graph…"); const q = new URLSearchParams({level: S.level, focus: S.focus, depth: S.depth, limit: 600});
+  try {
+    const g = await api("api/graph?" + q); if (seq === loadSeq) setGraph(g);
+  } catch (e) {
+    if (seq !== loadSeq) return; setGraph({root: G.root, level: S.level}); $("count").textContent = "Not loaded";
+    message("Could not load the graph: " + e.message, ["Try again", load]);
+  }
+}
+function readHash() {
+  const q = new URLSearchParams(location.hash.slice(1)); const level = q.get("level"), depth = +q.get("depth");
+  S.level = ["dir", "file", "symbol"].includes(level) ? level : "dir"; if (isStatic) S.level = (embedded && embedded.level) || "dir";
+  S.focus = isStatic ? (embedded && embedded.focus) || "" : q.get("focus") || ""; S.depth = [1, 2, 3].includes(depth) ? depth : 1;
+  S.view = q.get("view") === "matrix" && S.level !== "symbol" ? "matrix" : "graph";
+}
+function writeHash(push) {
+  const q = new URLSearchParams({level: S.level}); if (S.focus) q.set("focus", S.focus); if (S.depth > 1) q.set("depth", S.depth);
+  if (S.view === "matrix") q.set("view", "matrix"); history[push ? "pushState" : "replaceState"](null, "", "#" + q);
+}
+function go(change) {
+  Object.assign(S, change); if (S.level === "symbol") S.view = "graph"; writeHash(true); load();
+}
+function drill(n) {
+  if (isStatic) return; if (G.level === "dir") go({level: "file", focus: n.name}); else if (G.level === "file") go({level: "symbol", focus: n.file || n.name});
+  else go({level: "symbol", focus: "id:" + n.id});
+}
+function syncControls() {
+  for (const b of $("levels").children) b.setAttribute("aria-pressed", b.dataset.level === S.level);
+  for (const b of $("views").children) b.setAttribute("aria-pressed", b.dataset.view === S.view); $("views").hidden = S.level === "symbol";
+  $("depth").value = S.depth; $("depth").disabled = !S.focus;
+  $("depth").title = S.focus ? "Steps to follow from the focus" : "Depth applies when there is a focus";
+  $("focusbox").hidden = !S.focus; $("focusname").textContent = S.focus; $("clear").hidden = isStatic;
+  cv.setAttribute("aria-label", (S.view === "matrix" ? "Dependency matrix. Arrows move the cell, Enter opens the row." : "Relationship graph. Arrows pan, N and P step through nodes, Enter opens one.") + " Plus and minus zoom, 0 fits.");
+  $("zoom").hidden = false; legend();
+}
+$("levels").onclick = e => { const l = e.target.dataset.level; if (l) go({level: l, focus: ""}); }; $("views").onclick = e => {
+  const v = e.target.dataset.view; if (!v) return; S.view = v; hover = cursor = null; tip.hidden = true;
+  syncControls(); $("legend").open = v === "graph" && W > 640; writeHash(false); if (v === "graph" && !moved) fit(); draw();
+}; $("depth").onchange = e => go({depth: +e.target.value}); $("color").onchange = e => { S.color = e.target.value; regroup(); if (sel) select(sel); draw(); };
+$("clear").onclick = () => go({focus: ""}); $("fit").onclick = () => { moved = false; fit(); draw(); }; $("zin").onclick = () => zoom(1.35);
+$("zout").onclick = () => zoom(1 / 1.35);
+
+// ---- pointer and keyboard
+const pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+function nodeAt(x, y) {
+  let best = null, bd = Infinity; for (const n of G.nodes) { const d = Math.hypot(sx(n) - x, sy(n) - y) - rad(n); if (d < 6 && d < bd) { best = n; bd = d; } }
+  return best;
+}
+function showTip(text, x, y) {
+  tip.textContent = text; tip.hidden = !text; if (!text) return; tip.style.left = Math.max(4, Math.min(x + 14, W - tip.offsetWidth - 4)) + "px";
+  tip.style.top = (y + 16 + tip.offsetHeight > H ? y - tip.offsetHeight - 10 : y + 16) + "px";
+}
+function cellText(c) {
+  if (c.row && c.col) {
+    const l = cells.get(c.row.id + " " + c.col.id); return c.row.name + "\n" + (l ? "uses " + l.n + "× (" + l.p + ")" : "does not use") + "\n" + c.col.name;
+  }
+  return (c.row || c.col).name;
+}
+const pointers = new Map(); let drag = null; cv.addEventListener("pointerdown", e => {
+  const [x, y] = pos(e); cv.setPointerCapture(e.pointerId); pointers.set(e.pointerId, [x, y]);
+  if (pointers.size > 1) { if (drag && drag.node) drag.node.fixed = false; drag = null; return; }
+  drag = {x, y, far: false, node: S.view === "graph" ? nodeAt(x, y) : null};
+}); cv.addEventListener("pointermove", e => {
+  const [x, y] = pos(e), old = pointers.get(e.pointerId); if (old && pointers.size === 2) {
+    const other = [...pointers].find(p => p[0] !== e.pointerId)[1];
+    zoom(Math.hypot(x - other[0], y - other[1]) / (Math.hypot(old[0] - other[0], old[1] - other[1]) || 1), (x + other[0]) / 2, (y + other[1]) / 2);
+    pointers.set(e.pointerId, [x, y]); return;
+  }
+  if (old) pointers.set(e.pointerId, [x, y]); if (drag) {
+    if (!drag.far && Math.hypot(x - drag.x, y - drag.y) < 4) return; drag.far = true; tip.hidden = true; const n = drag.node;
+    if (n) { moved = true; n.fixed = true; n.x = (x - cam.x) / cam.k; n.y = (y - cam.y) / cam.k; alpha = Math.max(alpha, .15); draw(); }
+    else { pan(x - drag.x, y - drag.y); drag.x = x; drag.y = y; }
+    return;
+  }
+  if (S.view === "matrix") {
+    cursor = cellAt(x, y); showTip(cursor ? cellText(cursor) : "", x, y); draw(); return;
+  }
+  const n = nodeAt(x, y); if (n !== hover) { hover = n; draw(); }
+  cv.style.cursor = n ? "pointer" : "grab";
+  showTip(n ? n.name + "\n" + (n.kind || "") + " · " + where(n) + "\nused by " + (n.in || 0) + " · uses " + (n.out || 0) : "", x, y);
+});
+function release(e) {
+  pointers.delete(e.pointerId); const d = drag; drag = null; if (!d) return; if (d.node) d.node.fixed = false; if (d.far || e.type === "pointercancel") return;
+  if (S.view === "matrix") { const c = cellAt(d.x, d.y); if (c) select(c.row || c.col); }
+  else {
+    select(d.node);
+    // bring the node out from under the panel, after a possible double click
+    if (d.node) setTimeout(() => { if (sel === d.node) reveal(d.node); }, 450);
+  }
+}
+cv.addEventListener("pointerup", release); cv.addEventListener("pointercancel", release);
+cv.addEventListener("pointerleave", () => { if (!drag) { hover = cursor = null; tip.hidden = true; draw(); } }); cv.addEventListener("dblclick", e => {
+  const [x, y] = pos(e), c = S.view === "matrix" && cellAt(x, y); const n = c ? c.row || c.col : S.view === "graph" && nodeAt(x, y); if (n) drill(n);
+}); cv.addEventListener("wheel", e => {
+  e.preventDefault(); const [x, y] = pos(e), unit = e.deltaMode === 1 ? 16 : 1; tip.hidden = true;
+  if (S.view === "matrix" && !e.ctrlKey && !e.metaKey) pan(-e.deltaX * unit, -e.deltaY * unit);
+  else zoom(Math.exp(-e.deltaY * unit * (e.ctrlKey ? .01 : .0015)), x, y);
+}, {passive: false}); cv.addEventListener("keydown", e => {
+  const arrow = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[e.key]; if (e.key === "+" || e.key === "=") zoom(1.3);
+  else if (e.key === "-") zoom(1 / 1.3); else if (e.key === "0") $("fit").click(); else if (S.view === "matrix" && order.length && arrow) {
+    const c = cursor || {row: order[0], col: order[0]}, step = (n, d) => order[Math.max(0, Math.min(order.length - 1, (n ? n.row : 0) + d))];
+    cursor = cursor ? {row: step(c.row, arrow[1]), col: step(c.col, arrow[0])} : c; const p = pad(), s = mx.s;
+    mx.x = Math.max(cursor.col.row * s + s - (W - p.l), Math.min(mx.x, cursor.col.row * s));
+    mx.y = Math.max(cursor.row.row * s + s - (H - p.t), Math.min(mx.y, cursor.row.row * s));
+    draw(); showTip(cellText(cursor), p.l + cursor.col.row * s - mx.x, p.t + cursor.row.row * s - mx.y);
+  }
+  else if (arrow) pan(-arrow[0] * 60, -arrow[1] * 60); else if (S.view === "graph" && (e.key === "n" || e.key === "p") && G.big && G.big.length) {
+    const i = G.big.indexOf(sel), len = G.big.length; select(G.big[i < 0 ? 0 : (i + (e.key === "n" ? 1 : len - 1)) % len], true);
+  }
+  else if (e.key === "Enter" && cursor) select(cursor.row || cursor.col); else if (e.key === "Enter" && sel) drill(sel); else return; e.preventDefault();
+}); document.addEventListener("keydown", e => {
+  if (e.key === "/" && document.activeElement !== $("q")) { e.preventDefault(); $("q").focus(); }
+  else if (e.key === "Escape" && !side.hidden) { select(null); cv.focus(); }
+});
+
+// ---- search
+const q = $("q"), results = $("results"); let found = [], active = 0, timer = 0, searchSeq = 0;
+function closeResults() { results.hidden = true; q.setAttribute("aria-expanded", "false"); q.removeAttribute("aria-activedescendant"); }
+function showResults(note) {
+  results.textContent = ""; results.hidden = false; q.setAttribute("aria-expanded", "true"); q.removeAttribute("aria-activedescendant");
+  if (note) results.append(el("li", note)); found.forEach((f, i) => {
+    const li = el("li"); li.id = "r" + i; li.setAttribute("role", "option"); li.setAttribute("aria-selected", i === active);
+    li.append(el("span", f.label, "mono"), el("small", f.sub)); li.onpointerdown = e => { e.preventDefault(); f.pick(); }; results.append(li);
+    if (i === active) { q.setAttribute("aria-activedescendant", li.id); li.scrollIntoView({block: "nearest"}); }
+  });
+}
+function result(n) {
+  return {label: n.name, sub: (n.kind || "") + " · " + where(n), pick() {
+    closeResults(); q.blur(); cv.focus(); const here = byId.get(n.id);
+    if (here && (isStatic || (G.level === "symbol" && here.name === n.name))) select(here, true); else if (!isStatic) go({level: "symbol", focus: "id:" + n.id});
+  }};
+}
+async function search() {
+  const text = q.value.trim(), seq = ++searchSeq; if (!text) { closeResults(); return; }
+  active = 0; if (isStatic) {
+    const t = text.toLowerCase();
+    const rank = n => { const s = n.name.toLowerCase(); return s === t ? 0 : s.startsWith(t) ? 1 : s.includes(t) ? 2 : n.file.toLowerCase().includes(t) ? 3 : 9; };
+    found = G.nodes.map(n => [rank(n), n]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0] || (b[1].in || 0) - (a[1].in || 0)).slice(0, 30).map(x => result(x[1]));
+    showResults(found.length ? "" : "Nothing in this export matches."); return;
+  }
+  const focusHere = {label: text, sub: "Show the " + {dir: "folder", file: "file", symbol: "symbol"}[S.level] + " graph focused on this text",
+    pick() { closeResults(); cv.focus(); go({focus: text}); }};
+  try {
+    const r = await api("api/search?q=" + encodeURIComponent(text)); if (seq !== searchSeq) return;
+    found = (r.nodes || []).slice(0, 30).map(result).concat(focusHere); showResults(found.length > 1 ? "" : "No symbol matches.");
+  } catch (e) {
+    if (seq !== searchSeq) return; found = [focusHere]; showResults("Search failed: " + e.message);
+  }
+}
+q.oninput = () => { clearTimeout(timer); found = []; timer = setTimeout(search, isStatic ? 0 : 160); }; q.onfocus = () => { if (q.value) search(); };
+q.onblur = () => { clearTimeout(timer); searchSeq++; closeResults(); }; q.onkeydown = e => {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault(); if (found.length) { active = (active + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length; showResults(); }
+  } else if (e.key === "Enter" && found[active]) { e.preventDefault(); found[active].pick(); }
+  else if (e.key === "Escape") { e.stopPropagation(); if (results.hidden) { q.value = ""; cv.focus(); } else closeResults(); }
+};
+
+// ---- start
+new ResizeObserver(() => {
+  const dpr = window.devicePixelRatio || 1; W = cv.clientWidth; H = cv.clientHeight; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  if (!moved) { if (S.view === "graph") fit(); else matrixHome(); }
+  else if (sel) reveal(sel);
+  draw();
+}).observe(cv); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { theme(); draw(); }); window.addEventListener("popstate", () => {
+  const before = S.level + "\n" + S.focus + "\n" + S.depth; readHash();
+  if (!isStatic && before !== S.level + "\n" + S.focus + "\n" + S.depth) load(); else { syncControls(); draw(); }
+}); theme(); readHash(); W = cv.clientWidth; H = cv.clientHeight; $("legend").open = window.innerWidth > 640 && S.view === "graph"; if (isStatic) {
+  for (const e of document.querySelectorAll(".server")) e.hidden = true; if (embedded) setGraph(embedded);
+  else message("The graph data embedded in this file could not be read.");
+} else load();
+</script>
+</body>
+</html>
