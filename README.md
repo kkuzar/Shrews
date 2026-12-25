@@ -1,4 +1,4 @@
-<p align="center"><img src=".github/logo.png" width="320" alt="The Shrews logo: a shrew with a backpack full of code files and a green magnifying glass"></p>
+<p align="center"><img src="site/logo.png" width="320" alt="The Shrews logo: a shrew with a backpack full of code files and a green magnifying glass"></p>
 
 # Shrews
 

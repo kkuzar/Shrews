@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Shrews code index</title>
-<meta name="claude:search" content="Home page of Shrews, a code search and code graph tool in one Go program for AI coding agents and people. It shows how to install and use it, measured results on Linux, FFmpeg, egui and a Python collection against two other tool sets and ripgrep, and its limits. In English and Chinese, with a language switch. White page with emerald and pink blocks.">
+<meta name="claude:search" content="Home page of Shrews, a code search and code graph tool in one Go program for AI coding agents and people. It shows how to install and use it, measured results on Linux, FFmpeg, egui and a Python collection against two other tool sets and ripgrep, and its limits. In English and Chinese, with a language switch. White page with emerald and pink blocks, and a cartoon shrew with a backpack and a magnifying glass as the logo.">
 <meta name="description" content="Shrews gives small, exact answers about code. One Go program joins Zoekt, tree-sitter, SCIP and BM25. For AI coding agents and people.">
 <meta property="og:title" content="Shrews: small, exact answers about code">
 <meta property="og:url" content="https://kkuzar.github.io/Shrews/">
-<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta property="og:image" content="https://kkuzar.github.io/Shrews/logo.png">
+<link rel="icon" href="favicon.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#04140d);--ink:light-dark(#0b0f0d,#eafff5);--dim:light-dark(#4b5852,#a3c2b4);--rule:light-dark(#cfd8d3,#1f4233);--em:light-dark(#00a86b,#00794d);--on:light-dark(#04140d,#fff);--pink:light-dark(#ffd6e0,#4d1e2c);--code:light-dark(#f1f5f3,#0a2419);--bar:light-dark(#c3cec8,#2f5746);--hot:light-dark(#00a86b,#12c584)}
@@ -20,7 +21,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 "Schibsted G
 .band{padding:clamp(34px,5vw,72px) max(5vw,16px)}.band>*{max-width:1240px;margin-inline:auto}
 a{color:inherit;text-underline-offset:3px}:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
 header{display:flex;flex-wrap:wrap;gap:4px 22px;align-items:center;padding:10px max(5vw,16px)}
-header b{font-size:21px;font-weight:800;margin-right:auto;display:flex;gap:10px;align-items:center}header svg{width:50px;height:28px}
+header b{font-size:21px;font-weight:800;margin-right:auto;display:flex;gap:10px;align-items:center}
 header a{padding:10px 0;text-decoration:none}header a:hover{text-decoration:underline}
 button{font:inherit;font-weight:600;color:inherit;background:none;border:2px solid currentColor;border-radius:4px;min-height:44px;min-width:44px;padding:0 14px;cursor:pointer}
 button:hover,button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
@@ -55,7 +56,7 @@ footer{background:var(--em);color:var(--on)}
 </head>
 <body>
 <header>
-<b><svg viewBox="0 0 128 72" aria-hidden="true"><path fill="currentColor" d="M3 49C16 45 26 39 35 31c5-5 10-7 15-7 1-8 13-9 14 0 3-2 8-3 13-2 18 2 29 14 28 27-1 7-8 11-18 11l6 5H81l-8-5H58l-4 5H42l7-7c-9-2-14-7-22-8-9 0-17 1-24-1Z"/><path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" d="M101 51c10 6 20 3 24-9"/><circle cx="37" cy="40" r="2.8" fill="var(--bg)"/><circle cx="4" cy="48" r="3.4" fill="var(--hot)"/></svg>Shrews</b>
+<b><img src="logo.png" width="79" height="64" alt="">Shrews</b>
 <a href="#results"><span lang="en">Results</span><span lang="zh">评测</span></a>
 <a href="#use"><span lang="en">Use</span><span lang="zh">用法</span></a>
 <a href="#limits"><span lang="en">Limits</span><span lang="zh">限制</span></a>
@@ -116,6 +117,8 @@ shrews refs Close           <span lang="en"># who uses it, and where</span><span
 shrews calls Index.Text     <span lang="en"># calls and callers</span><span lang="zh"># 它调用谁，谁调用它</span>
 shrews s 'Open.*err lang:go' <span lang="en"># text or regex</span><span lang="zh"># 文本或正则</span>
 shrews graph                <span lang="en"># the graph in your browser</span><span lang="zh"># 在浏览器里看图</span></pre>
+<p class="note" lang="en"><code>shrews</code> alone opens a screen in the terminal: <code>g</code> opens the graph, <code>r</code> updates, <code>q</code> quits. <code>shrews report</code> prints speed and hit rates from a local log. The log has only numbers and is never sent.</p>
+<p class="note" lang="zh">只输入 <code>shrews</code> 会在终端里打开一个界面：<code>g</code> 看图，<code>r</code> 更新，<code>q</code> 退出。<code>shrews report</code> 用本地日志显示速度和命中率。日志只有数字，从不上传。</p>
 <h3><span lang="en">Connect an agent</span><span lang="zh">连接 agent</span></h3>
 <div class="cmd"><code>shrews agents >> CLAUDE.md</code><button type="button" class="cp"><span lang="en">Copy</span><span lang="zh">复制</span></button></div>
 <div class="cmd"><code>claude mcp add shrews -- shrews mcp</code><button type="button" class="cp"><span lang="en">Copy</span><span lang="zh">复制</span></button></div>
@@ -124,13 +127,13 @@ shrews graph                <span lang="en"># the graph in your browser</span><s
 </div>
 <div>
 <pre>$ shrews refs lister.add
-def internal/core/scope.go:224-253 func (l *lister) add(ctx context.Context, rel string) error
+def internal/core/scope.go:243-274 func (l *lister) add(ctx context.Context, rel string)
 2 uses in 1 files <b>[exact]</b>
 internal/core/scope.go
   in lister.repo
-    268 if err := l.add(ctx, path.Join(dir, f)); err != nil {
+    293 l.add(ctx, path.Join(dir, f))
   in lister.walk
-    298 return l.add(ctx, rel)</pre>
+    320 l.add(ctx, rel)</pre>
 <dl class="lab" style="margin-top:22px">
 <dt>[exact]</dt><dd><span lang="en">Compiler data from a SCIP indexer. Run <code>shrews scip</code> after you install the indexer for Go, TypeScript, Python, Rust or C/C++.</span><span lang="zh">来自 SCIP 索引器的编译器数据。先装好 Go、TypeScript、Python、Rust 或 C/C++ 的索引器，再运行 <code>shrews scip</code>。</span></dd>
 <dt>[syntax]</dt><dd><span lang="en">The same name in the syntax tree. It can be a different symbol.</span><span lang="zh">语法树里的同名项。它可能是另一个符号。</span></dd>
@@ -173,12 +176,12 @@ max-size 5MB</pre>
 <ul lang="en">
 <li><b>The Go port of tree-sitter is not 100% equal to the C version.</b> On about 3,850 real files it did not crash, and 14 languages gave the same definitions. C#, Kotlin, Swift and TypeScript had small differences. PHP, Scala and Zig had fewer than four sample files, and Dart had none.</li>
 <li><b>19 languages and assembly.</b> Bash, C, C++, C#, Dart, Go, Java, JavaScript, Kotlin, Lua, PHP, Python, Ruby, Rust, Scala, Swift, TSX, TypeScript, Zig. All other text files get text search.</li>
-<li><b>v0.1 is new.</b> Please <a href="https://github.com/kkuzar/Shrews/issues">report problems</a>.</li>
+<li><b>v0.2 is new.</b> Please <a href="https://github.com/kkuzar/Shrews/issues">report problems</a>.</li>
 </ul>
 <ul lang="zh">
 <li><b>Go 版 tree-sitter 和 C 版不是 100% 相同。</b>我们用约 3,850 个真实文件比较：没有崩溃，14 种语言的定义完全相同；C#、Kotlin、Swift、TypeScript 有少量差别。PHP、Scala、Zig 的样本不到 4 个文件，Dart 没有样本。</li>
 <li><b>19 种语言，加汇编。</b>Bash、C、C++、C#、Dart、Go、Java、JavaScript、Kotlin、Lua、PHP、Python、Ruby、Rust、Scala、Swift、TSX、TypeScript、Zig。其他文本文件可以做文本搜索。</li>
-<li><b>v0.1 很新。</b>有问题请<a href="https://github.com/kkuzar/Shrews/issues">告诉我们</a>。</li>
+<li><b>v0.2 很新。</b>有问题请<a href="https://github.com/kkuzar/Shrews/issues">告诉我们</a>。</li>
 </ul>
 </div>
 </div>
