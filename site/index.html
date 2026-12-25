@@ -116,14 +116,14 @@ footer{background:var(--em);color:var(--on)}
 <li><b>Shrews:</b> v0.3. FFmpeg and Linux show the middle of 3 runs. Unreal Engine shows the mean of 2 runs: 4 min 9 s and 4 min 51 s.</li>
 <li><b>Memory for Linux:</b> Shrews 2.8 GB, Zoekt 3.9 GB, semble 14 GB. Shrews needed 1 GB for FFmpeg and 3.4 GB for Unreal Engine.</li>
 <li><b>Linux with codegraph and graphify:</b> only the core folders, 18,064 files. The full source was too much for them.</li>
-<li><b>Unreal Engine:</b> on an external USB disk, which is slower. We did not test the other tools there.</li>
+<li><b>Unreal Engine:</b> on an external USB disk. One run on an SSD took about the same time: 4 min 46 s. We did not test the other tools there.</li>
 <li><b>SCIP indexer:</b> Shrews and Zoekt need it only for exact references. Its two times are from an earlier test.</li>
 <li><b>FFmpeg with graphify:</b> it stopped with a recursion error, so we raised the limit of Python and ran it again.</li>
 </ul><ul lang="zh" class="note" style="margin-top:14px">
 <li><b>Shrews：</b>v0.3。FFmpeg 和 Linux 是 3 次的中间值。Unreal Engine 是 2 次的平均值：4 分 9 秒和 4 分 51 秒。</li>
 <li><b>Linux 用的内存：</b>Shrews 2.8 GB，Zoekt 3.9 GB，semble 14 GB。Shrews 在 FFmpeg 上用 1 GB，在 Unreal Engine 上用 3.4 GB。</li>
 <li><b>codegraph 和 graphify 的 Linux：</b>只有核心文件夹，18,064 个文件。完整源码对它们来说太大。</li>
-<li><b>Unreal Engine：</b>放在外置 USB 磁盘上，所以更慢。那里没有测其他工具。</li>
+<li><b>Unreal Engine：</b>放在外置 USB 磁盘上。在 SSD 上跑了一次，时间差不多：4 分 46 秒。那里没有测其他工具。</li>
 <li><b>SCIP 索引器：</b>Shrews 和 Zoekt 只有在需要精确引用时才要它。这两个时间来自以前的测试。</li>
 <li><b>graphify 的 FFmpeg：</b>它因递归太深而报错，我们调高 Python 的限制后重跑。</li>
 </ul>
@@ -373,12 +373,12 @@ max-size 5MB</pre>
 <div class="two">
 <ul lang="en">
 <li><b>Words, not ideas.</b> <code>find</code> compares words. When your words are not in the code, an embeddings tool such as semble finds more. The table above shows it.</li>
-<li><b>Very large repositories.</b> Shrews examines all files for changes before each answer. For the 98,000 files of Linux a question takes about 0.6 s, and more when the computer is busy. For 228,000 files of Unreal Engine on an external USB disk it takes about 20 s.</li>
+<li><b>Very large repositories.</b> Shrews examines all files for changes before each answer. For the 98,000 files of Linux a question takes about 0.6 s, and more when the computer is busy. For 228,000 files of Unreal Engine on an external USB disk it takes 27 to 39 s.</li>
 <li><b>SCIP data has an age.</b> In files that change later, Shrews uses the syntax tree. The import compares the content, not the file times, but a small change inside one line can stay unseen. Run <code>shrews scip</code> again after large changes.</li>
 </ul>
 <ul lang="zh">
 <li><b>比较单词，不懂意思。</b><code>find</code> 只比较单词。你用的词不在代码里时，semble 这类向量工具找得更多。上面的表格能看到。</li>
-<li><b>很大的仓库。</b>每次回答前，Shrews 要检查所有文件有没有变。Linux 有 98,000 个文件，每次提问大约 0.6 秒；电脑忙时会更久。Unreal Engine 有 228,000 个文件，放在外置 USB 磁盘上，每次提问大约 20 秒。</li>
+<li><b>很大的仓库。</b>每次回答前，Shrews 要检查所有文件有没有变。Linux 有 98,000 个文件，每次提问大约 0.6 秒；电脑忙时会更久。Unreal Engine 有 228,000 个文件，放在外置 USB 磁盘上，每次提问要 27 到 39 秒。</li>
 <li><b>SCIP 数据会变旧。</b>之后改过的文件，Shrews 改用语法树。导入时比较的是内容，不是文件时间；但只在一行里的小改动可能看不出来。大改之后请再运行 <code>shrews scip</code>。</li>
 </ul>
 <ul lang="en">
