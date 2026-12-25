@@ -229,7 +229,15 @@ Claude Sonnet 5.6 answered code questions with four sets of tools. All answers o
 
 The samples are small, so read Shrews and Zoekt + SCIP as equal. The Linux numbers of the other sets come from an earlier test. A mistake in our test script left 18 files of the Linux tasks without SCIP data in Shrews, so its cost there may be too high.
 
-Index time: 3.9 s for FFmpeg (10,279 files, 330 MB index, v0.3), 2.5 to 3.5 min for Linux (98,000 files, 5.7 GB index, up to 2.8 GB of memory, v0.2), and 4.2 to 5.6 min for Unreal Engine on an external USB disk (228,022 files, 9.8 GB index, up to 3.5 GB of memory, v0.3). For Unreal Engine there, a question takes about 20 s, because Shrews first looks for changed files.
+Time and disk space for the first index with v0.3:
+
+| Repository | Time | Index | Memory |
+| --- | --- | --- | --- |
+| FFmpeg, 10,279 files | 4 s | 323 MB | 1 GB |
+| Linux, 98,020 files | 1 min 49 s | 5.7 GB | 2.8 GB |
+| Unreal Engine, 228,022 files, on an external USB disk | 4 min 30 s | 10 GB | 3.4 GB |
+
+After that, a question takes about 0.1 s for FFmpeg and 0.6 s for Linux. For Unreal Engine on the USB disk it takes about 20 s, because Shrews first looks for changed files.
 
 ## Limits
 
@@ -237,7 +245,7 @@ Index time: 3.9 s for FFmpeg (10,279 files, 330 MB index, v0.3), 2.5 to 3.5 min 
 - SCIP data is from the time of the run. In files that changed later, Shrews uses the syntax tree. `shrews scip` finds these files by their content, not by their times. A small change inside one line can stay unseen. Run `shrews scip` again after large changes.
 - `find` compares words (with word stems), not ideas. An embeddings tool such as semble finds more when your words are not in the code.
 - The tree-sitter port is not byte-for-byte equal to the C version. On about 3,850 real files it gave the same definitions in 14 of the languages, and small differences in C#, Kotlin, Swift and TypeScript, most of them in files with syntax that one of the grammars does not know. A file that does not parse stays in the text search.
-- On a very large repository (the Linux kernel, 98,000 files) each question takes about 0.25 s (v0.1.0: 0.7 s), and more on a busy computer, because Shrews examines all files for changes. The symbol graph of the full kernel is too large for the view; give a focus or index a part.
+- On a very large repository (the Linux kernel, 98,000 files) each question takes about 0.6 s, and more on a busy computer, because Shrews examines all files for changes. The symbol graph of the full kernel is too large for the view; give a focus or index a part.
 - Do not put the index on a network drive: SQLite locks are not reliable there.
 
 ## Help to improve Shrews
