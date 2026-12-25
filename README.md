@@ -29,7 +29,7 @@ With Homebrew, on macOS and Linux:
 
 ```sh
 brew tap kkuzar/shrews https://github.com/kkuzar/Shrews
-brew install kkuzar/shrews/shrews
+brew install --cask kkuzar/shrews/shrews
 ```
 
 Without Homebrew, on macOS and Linux:
@@ -181,7 +181,7 @@ Index time: about 1 s for 1,500 files, 5 to 8 s for FFmpeg (10,279 files, 339 MB
 make build test lint    # also: race, cover, demo, snapshot
 ```
 
-A tag `v*` starts the release: tests, archives for macOS, Linux and Windows (amd64, arm64), checksums, and a commit on `main` with the new `Formula/shrews.rb`. Do not edit that file by hand.
+A tag `v*` starts the release: tests, archives for macOS, Linux and Windows (amd64, arm64), checksums, and a commit on `main` with the new `Casks/shrews.rb`. Do not edit that file by hand.
 
 ## Licence
 
