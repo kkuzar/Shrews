@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/kkuzar/Shrews/internal/core"
@@ -30,7 +32,9 @@ var version = "" // the release build sets it
 
 const help = `shrews: small, exact answers about code, for AI agents and people
 
-Usage: shrews [-C DIR] COMMAND
+Usage: shrews [-C DIR] [COMMAND]
+
+Without a command, on a terminal: make or update the index, then show it and its graph.
 
 Questions (the first one makes the index; changed files are always read again)
 %s
@@ -87,9 +91,11 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 	if len(args) >= 2 && args[0] == "-C" {
 		dir, args = args[1], args[2:]
 	}
-	cmd := "help"
+	cmd, tty := "help", isTerminal(in) && isTerminal(out)
 	if len(args) > 0 {
 		cmd, args = args[0], args[1:]
+	} else if tty {
+		cmd = ""
 	}
 	switch cmd {
 	case "help", "-h", "--help":
@@ -101,13 +107,16 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 	case "agents":
 		fmt.Fprintf(out, agents, "shrews "+strings.ReplaceAll(core.Usage, "\n", "\nshrews "), core.Labels)
 		return nil
-	case "s", "search", "find", "show", "refs", "calls", "index", "scip", "status", "graph", "mcp", "report":
+	case "", "s", "search", "find", "show", "refs", "calls", "index", "scip", "status", "graph", "mcp", "report":
 	default:
 		return fmt.Errorf("unknown command %q; see `shrews help`", cmd)
 	}
 	root, err := core.FindRoot(dir)
 	if err != nil {
 		return err
+	}
+	if cmd == "" && !exists(root, ".shrews") && !exists(root, ".git") && !ask(ctx, in, out, root+" is not a Git repository. Index all files in it?") {
+		return nil
 	}
 	x, err := core.Open(root)
 	if err != nil {
@@ -125,23 +134,32 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 	if cmd == "mcp" {
 		return serveMCP(ctx, x, in, out)
 	}
+	if tty && (cmd == "" || cmd == "index") {
+		if err := offerIgnore(ctx, root, in, out); err != nil {
+			return err
+		}
+	}
 	if cmd == "index" {
 		if err := setScope(ctx, x, args); err != nil {
 			return err
 		}
 	}
 	t := time.Now()
-	st, err := x.Update(ctx, cmd == "index" || cmd == "scip")
+	st, err := x.Update(ctx, cmd == "" || cmd == "index" || cmd == "scip")
 	if err != nil {
 		return err
 	}
 	switch cmd {
-	case "index":
+	case "", "index":
 		fmt.Fprintf(out, "%d files: %d updated, %d removed, %d not parsed, in %s%s\n", st.Files, st.Updated, st.Removed, st.Failed, time.Since(t).Round(time.Millisecond), x.Note(ctx))
 		if st.TooLarge > 0 {
 			fmt.Fprintf(out, "%d files are larger than max-size and not in the index; see `shrews help`\n", st.TooLarge)
 		}
-		return nil
+		if cmd == "" {
+			x.Log = func(string, ...any) {} // it would write over the screen
+			_, err = tea.NewProgram(home{ctx: ctx, x: x, view: viewport.New(), note: "reading the graph…"}, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out)).Run()
+		}
+		return err
 	case "scip":
 		if len(args) > 0 {
 			return x.ImportSCIP(ctx, args...)
@@ -226,25 +244,36 @@ func graph(ctx context.Context, x *core.Index, args []string, out io.Writer) err
 		fmt.Fprintf(out, "%s: %d nodes, %d edges\n", *html, len(g.Nodes), len(g.Edges))
 		return os.WriteFile(*html, []byte(page), 0o644)
 	}
-	l, err := net.Listen("tcp", *addr)
+	url, done, err := serve(ctx, x, *addr)
 	if err != nil {
 		return err
 	}
-	if !l.Addr().(*net.TCPAddr).IP.IsLoopback() {
-		_ = l.Close()
-		return errors.New("the view shows source code without a password, so -addr must be a loopback address")
-	}
-	url := fmt.Sprintf("http://%s/#level=%s&focus=%s", l.Addr(), *level, focus)
+	url += fmt.Sprintf("#level=%s&focus=%s", *level, focus)
 	fmt.Fprintf(out, "%s\nPress Ctrl+C to stop.\n", url)
 	if !*noOpen {
 		openBrowser(url)
 	}
-	srv := &http.Server{Handler: ui.Handler(x), ReadHeaderTimeout: 10 * time.Second}
-	go func() { <-ctx.Done(); _ = srv.Close() }()
-	if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+	if err := <-done; !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil
+}
+
+// serve starts the server of the relationship view. It stops with ctx.
+func serve(ctx context.Context, x *core.Index, addr string) (url string, done <-chan error, err error) {
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return "", nil, err
+	}
+	if !l.Addr().(*net.TCPAddr).IP.IsLoopback() {
+		_ = l.Close()
+		return "", nil, errors.New("the view shows source code without a password, so -addr must be a loopback address")
+	}
+	srv := &http.Server{Handler: ui.Handler(x), ReadHeaderTimeout: 10 * time.Second}
+	c := make(chan error, 1)
+	go func() { <-ctx.Done(); _ = srv.Close() }()
+	go func() { c <- srv.Serve(l) }()
+	return "http://" + l.Addr().String() + "/", c, nil
 }
 
 func openBrowser(url string) {
