@@ -21,7 +21,7 @@ Shrews is one Go program. It joins four proven parts and gives them one set of q
 | [SCIP](https://github.com/scip-code/scip) | compiler-exact references, when an indexer is installed |
 | BM25 (SQLite FTS5) | search by words when you do not know the name |
 
-There is no server to run, no C compiler, no Python, no cloud and no embeddings model. The page with the measurements, in English and Chinese: <https://kkuzar.github.io/Shrews/>
+There is no server to run, no C compiler, no Python, no cloud and no embeddings model. The page with the measurements and all tutorials, with recorded screens, in English and Chinese: <https://kkuzar.github.io/Shrews/>
 
 ## Install
 
@@ -64,6 +64,27 @@ shrews graph                  # the relationship view in your browser
 
 `shrews` without a command needs a terminal. In a script, use `shrews index`. The screen has two pages: the state of the index, and the folders with their connections. Press `g` for the full graph in your browser, `r` to update and `q` to quit.
 
+### The screen: `shrews tui`
+
+[See each page as a recording.](https://kkuzar.github.io/Shrews/#tutorials)
+
+1. Run `shrews tui` in your repository. It shows each phase of the index with a bar, the speed and the time left.
+2. The page **Index** opens when the index is ready. `✓` = ready, `✗` = left out, `!` = needs your attention. Below are the numbers of the repository.
+3. `tab` goes to the page **Graph**: each folder, how many uses go to it, and the folders that it uses.
+4. `tab` goes to the page **Folders**. `→` opens a folder, `←` closes it, and space puts it in the index or leaves it out. Then `r` updates the index.
+5. After an edit, `r` updates the index. Before a question this is not necessary.
+6. `g` opens the full graph in your browser, and `q` quits.
+
+| Key | Work |
+| --- | --- |
+| `tab` | next page |
+| `↑` `↓` | scroll, or select a folder |
+| `→` `←` | open or close a folder |
+| space | put the folder in the index, or leave it out |
+| `r` | update the index |
+| `g` | the graph in the browser |
+| `q` | quit |
+
 ### Progress
 
 `shrews index` prints its progress on stderr. On a terminal, one line changes in place. In a log, there is a new line each 10 seconds:
@@ -79,24 +100,24 @@ shrews: [2/5] parse: done in 12m04s
 | 1 list | find the files and compare them with the index |
 | 2 parse | parse the changed files and store the symbols |
 | 3 save | build the database indexes and commit; the total is not known |
-| 4 text | read all files for the text index |
+| 4 text | read all files for the text index; a first index does this in phase 2 |
 | 5 text save | write the last text shards and commit; the total is not known |
 
 A phase without work does not show. The ETA is for one phase only, from the rate of the last 30 seconds.
 
-`shrews status` in a second terminal shows the progress of an index that runs, or tells that its process died. It does not wait. `shrews tui` shows all phases with a bar, then what is ready: the index, the graph, and if the graph has exact connections.
+`shrews status` in a second terminal shows the progress of an index that runs, or tells that its process died. It does not wait.
 
 A real answer:
 
 ```
 $ shrews refs openDB
-def internal/core/store.go:122-129 func openDB(file string, pragmas ...string) (*sql.DB, error)
-2 uses in 1 files [syntax]
+def internal/core/store.go:133-140 func openDB(file string, pragmas ...string) (*sql.DB, error)
+2 uses in 1 files [exact]
 internal/core/store.go
   in Open
-    113 if x.db, err = openDB(filepath.Join(dir, "index.db"), "busy_timeout(60000)", ...
+    124 if x.db, err = openDB(filepath.Join(dir, "index.db"), "busy_timeout(60000)", ...
   in Index.lock
-    164 db, err := openDB(filepath.Join(x.Root, dirName, "lock.db"), "busy_timeout(200)")
+    180 db, err := openDB(filepath.Join(x.Root, dirName, "lock.db"), timeout)
 ```
 
 The index is in `.shrews/`. That folder ignores itself in Git. On a terminal, `shrews` and `shrews index` also offer one time to add it to your `.gitignore`. Before each answer, Shrews reads the changed files again, so an answer is never older than your last save.
@@ -200,7 +221,7 @@ Claude Sonnet 5.6 answered code questions with four sets of tools. All answers o
 
 The samples are small, so read Shrews and Zoekt + SCIP as equal. The Linux numbers of the other sets come from an earlier test. A mistake in our test script left 18 files of the Linux tasks without SCIP data in Shrews, so its cost there may be too high.
 
-Index time: about 1 s for 1,500 files, 5 to 8 s for FFmpeg (10,279 files, 339 MB index), 2.5 to 3.5 min for Linux (98,000 files, 5.7 GB index, up to 2.8 GB of memory; v0.1.0 needed 4.3 to 5.8 min).
+Index time: about 1 s for 1,500 files, 5 to 8 s for FFmpeg (10,279 files, 339 MB index), 2.5 to 3.5 min for Linux (98,000 files, 5.7 GB index, up to 2.8 GB of memory; v0.1.0 needed 4.3 to 5.8 min). With v0.3, Unreal Engine on an external USB disk needs 4.2 to 5.6 min (228,022 files, 9.8 GB index, up to 3.5 GB of memory). There a question takes about 20 s, because Shrews first looks for changed files.
 
 ## Limits
 
