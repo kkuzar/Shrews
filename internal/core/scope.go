@@ -1,9 +1,11 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -37,9 +39,18 @@ func (s Scope) String() string {
 	return t
 }
 
+// parseSize reads a number of MB, such as 5MB.
+func parseSize(s string) (int64, error) {
+	n, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(strings.ToUpper(s), "MB")), 64)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("max-size needs a number of MB, such as 5MB, not %q", s)
+	}
+	return int64(n * (1 << 20)), nil
+}
+
 // readConfig reads lines such as `include src/`, `exclude *.gen.go` and `max-size 5MB`.
 func readConfig(file string) (Scope, error) {
-	s := Scope{MaxSize: maxFileSize}
+	var s Scope // MaxSize = 0: not in the file
 	b, err := os.ReadFile(file)
 	if os.IsNotExist(err) {
 		return s, nil
@@ -61,11 +72,9 @@ func readConfig(file string) (Scope, error) {
 		case key == "exclude":
 			s.Exclude = append(s.Exclude, val)
 		case key == "max-size":
-			n, err := strconv.ParseFloat(strings.TrimSuffix(strings.ToUpper(val), "MB"), 64)
-			if err != nil || n <= 0 {
-				return s, fmt.Errorf("%s:%d: max-size needs a number of MB, such as 5MB", ConfigName, i+1)
+			if s.MaxSize, err = parseSize(val); err != nil {
+				return s, fmt.Errorf("%s:%d: %w", ConfigName, i+1, err)
 			}
-			s.MaxSize = int64(n * (1 << 20))
 		default:
 			return s, fmt.Errorf("%s:%d: unknown word %q; use include, exclude or max-size", ConfigName, i+1, key)
 		}
@@ -191,12 +200,16 @@ func covers(rs []rule, file string) bool {
 type lister struct {
 	x        *Index
 	in, out  [][]rule // a file must match each list in `in`, and no list in `out`
+	local    []rule   // the `exclude` list of LocalConfig
 	max      int64
 	wg       sync.WaitGroup
 	slots    chan struct{}
 	mu       sync.Mutex // for the fields below and the messages
 	files    map[string]fileInfo
-	tooLarge int
+	tooLarge []string          // with the size
+	folders  map[string]int    // folder -> its files, also those that are not in the index
+	ignored  map[string]int    // folder or file that local leaves out -> number of files
+	skips    map[string]string // folder -> the ignored folder that holds it, or ""
 }
 
 // do starts a task. On large repositories the disk check is most of the time of a question, so 8 tasks share it.
@@ -214,14 +227,48 @@ func (l *lister) log(format string, a ...any) {
 	l.x.Log(format, a...)
 }
 
-// list returns the files to index: all files that Git does not ignore, limited by the scope.
-func (x *Index) list(ctx context.Context) (*lister, error) {
+// newLister reads the rules of LocalConfig, ConfigName and the flags.
+func (x *Index) newLister(ctx context.Context) (*lister, error) {
 	conf, flags, err := x.Scope(ctx)
 	if err != nil {
 		return nil, err
 	}
-	l := &lister{x: x, files: map[string]fileInfo{}, max: conf.MaxSize, slots: make(chan struct{}, 8)}
-	for _, s := range []Scope{conf, flags} {
+	local, err := x.readLocal()
+	if err != nil {
+		return nil, err
+	}
+	l := &lister{x: x, files: map[string]fileInfo{}, max: cmp.Or(conf.MaxSize, local.MaxSize), slots: make(chan struct{}, 8),
+		folders: map[string]int{}, ignored: map[string]int{}, skips: map[string]string{".": ""}}
+	if l.local, err = compile("", local.Exclude); err != nil {
+		return nil, fmt.Errorf("%s: %w", LocalConfig, err)
+	}
+	// A name in an include list is a clear wish: -only .vscode needs an exception to the rule .*/
+	wish := func(include []string) error {
+		for _, p := range include {
+			for d := strings.Trim(path.Clean(p), "/"); d != "." && d != ""; d = path.Dir(d) {
+				if match(l.local, d, true) {
+					rs, err := compile("", []string{"!" + d + "/"})
+					if err != nil {
+						return err
+					}
+					l.local = append(l.local, rs...)
+				}
+			}
+		}
+		return nil
+	}
+	if err := wish(slices.Concat(conf.Include, local.Include)); err != nil {
+		return nil, err
+	}
+	own, err := compile("", slices.DeleteFunc(slices.Clone(local.Exclude), func(s string) bool { return !strings.HasPrefix(strings.TrimPrefix(s, "!"), "/") }))
+	if err != nil {
+		return nil, err
+	}
+	l.local = append(l.local, own...) // the choices of SetFolder are stronger than the team file
+	if err := wish(flags.Include); err != nil {
+		return nil, err
+	}
+	for _, s := range []Scope{conf, flags, {Include: local.Include}} {
 		in, err := compile("", s.Include)
 		if err != nil {
 			return nil, err
@@ -235,42 +282,136 @@ func (x *Index) list(ctx context.Context) (*lister, error) {
 		}
 		l.out = append(l.out, out)
 	}
+	return l, nil
+}
+
+// list returns the files to index: all files that Git does not ignore, limited by the scope.
+func (x *Index) list(ctx context.Context) (*lister, error) {
+	l, err := x.newLister(ctx)
+	if err != nil {
+		return nil, err
+	}
 	l.do(func() { l.repo(ctx, "") })
 	l.wg.Wait()
 	return l, ctx.Err()
 }
 
-func (l *lister) add(ctx context.Context, rel string) {
-	if strings.HasPrefix(rel, dirName+"/") {
-		return
+// TooLarge lists the files that are larger than max-size.
+func (x *Index) TooLarge(ctx context.Context) (files []string, maxSize int64, err error) {
+	l, err := x.list(ctx)
+	if err != nil {
+		return nil, 0, err
 	}
+	slices.Sort(l.tooLarge)
+	return l.tooLarge, l.max, nil
+}
+
+// MB prints a size in the unit of max-size.
+func MB(n int64) string { return fmt.Sprintf("%.4g MB", float64(n)/(1<<20)) }
+
+// stat is the part of fs.FileInfo that the index needs.
+type stat struct {
+	mode        fs.FileMode // the type only
+	size, mtime int64
+}
+
+// stat calls each for all files that exist, from 8 goroutines. Files of one folder are together.
+func (x *Index) stat(files []string, each func(i int, st stat)) {
+	dirs := map[string][]int{}
+	for i, f := range files {
+		dirs[path.Dir(f)] = append(dirs[path.Dir(f)], i)
+	}
+	in := make(chan []int)
+	var wg sync.WaitGroup
+	for range min(8, len(files)) {
+		wg.Go(func() {
+			for part := range in {
+				var all map[string]stat
+				if len(part) > 1 {
+					all = statDir(x.path(path.Dir(files[part[0]])))
+				}
+				for _, i := range part {
+					st, ok := all[path.Base(files[i])]
+					if !ok {
+						info, err := os.Lstat(x.path(files[i]))
+						if err != nil {
+							continue // deleted, but still in the Git index
+						}
+						st = stat{info.Mode().Type(), info.Size(), info.ModTime().UnixNano()}
+					}
+					each(i, st)
+				}
+			}
+		})
+	}
+	for _, d := range dirs {
+		for part := range slices.Chunk(d, min(statPart, len(d))) {
+			in <- part
+		}
+	}
+	close(in)
+	wg.Wait()
+}
+
+// wants tells if the scope has the file.
+func (l *lister) wants(rel string) bool {
+	if strings.HasPrefix(rel, dirName+"/") || strings.HasPrefix(path.Base(rel), "._") { // macOS writes a ._ file next to each file on an exFAT disk
+		return false
+	}
+	l.mu.Lock()
+	l.folders[path.Dir(rel)]++
+	by := l.skipDir(path.Dir(rel))
+	if by == "" && match(l.local, rel, false) {
+		by = rel
+	}
+	if by != "" {
+		l.ignored[by]++
+	}
+	l.mu.Unlock()
+	return by == "" && l.inScope(rel)
+}
+
+// skipDir returns the folder that LocalConfig leaves out and that is dir or holds dir. It needs l.mu.
+func (l *lister) skipDir(dir string) string {
+	by, ok := l.skips[dir]
+	if !ok {
+		if by = l.skipDir(path.Dir(dir)); by == "" && match(l.local, dir, true) {
+			by = dir + "/"
+		}
+		l.skips[dir] = by
+	}
+	return by
+}
+
+// inScope applies the include lists, ConfigName and the flags.
+func (l *lister) inScope(rel string) bool {
 	for _, rs := range l.in {
 		if !covers(rs, rel) {
-			return
+			return false
 		}
 	}
 	for _, rs := range l.out {
 		if covers(rs, rel) {
-			return
+			return false
 		}
 	}
-	st, err := os.Lstat(l.x.path(rel))
-	if err != nil {
-		return // deleted, but still in the Git index
-	}
-	if st.IsDir() { // a submodule, or a repository inside this one
+	return true
+}
+
+func (l *lister) add(ctx context.Context, rel string, st stat) {
+	if st.mode.IsDir() { // a submodule, or a repository inside this one
 		l.do(func() { l.repo(ctx, rel) })
 	}
-	if !st.Mode().IsRegular() {
+	if !st.mode.IsRegular() {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if st.Size() > l.max {
-		l.tooLarge++
+	if st.size > l.max {
+		l.tooLarge = append(l.tooLarge, fmt.Sprintf("%s (%s)", rel, MB(st.size)))
 		return
 	}
-	l.files[rel] = fileInfo{path: rel, size: st.Size(), mtime: st.ModTime().UnixNano()}
+	l.files[rel] = fileInfo{path: rel, size: st.size, mtime: st.mtime}
 }
 
 // repo lists one folder. In a Git repository, Git decides what is ignored.
@@ -286,15 +427,13 @@ func (l *lister) repo(ctx context.Context, dir string) {
 		l.walk(ctx, dir, nil)
 		return
 	}
-	for part := range slices.Chunk(strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), 512) {
-		l.do(func() {
-			for _, f := range part {
-				if f != "" && ctx.Err() == nil {
-					l.add(ctx, path.Join(dir, f))
-				}
-			}
-		})
+	var files []string
+	for f := range strings.SplitSeq(string(out), "\x00") {
+		if f = path.Join(dir, f); f != dir && l.wants(f) {
+			files = append(files, f)
+		}
 	}
+	l.x.stat(files, func(i int, st stat) { l.add(ctx, files[i], st) })
 }
 
 var skipDirs = map[string]bool{".git": true, ".hg": true, ".svn": true, dirName: true, "node_modules": true, ".venv": true, "__pycache__": true}
@@ -309,15 +448,26 @@ func (l *lister) walk(ctx context.Context, dir string, rules []rule) {
 		}
 		rules = append(slices.Clip(rules), more...)
 	}
+	var files []string
 	for _, e := range es {
 		rel := path.Join(dir, e.Name())
 		if ctx.Err() != nil || match(rules, rel, e.IsDir()) || e.IsDir() && skipDirs[e.Name()] {
 			continue
 		}
 		if e.IsDir() {
+			l.mu.Lock()
+			by := l.skipDir(rel)
+			if by != "" {
+				l.folders[rel], l.ignored[by] = 0, 0 // the number of files is not known
+			}
+			l.mu.Unlock()
+			if by != "" {
+				continue
+			}
 			l.do(func() { l.walk(ctx, rel, rules) })
-		} else {
-			l.add(ctx, rel)
+		} else if l.wants(rel) {
+			files = append(files, rel)
 		}
 	}
+	l.x.stat(files, func(i int, st stat) { l.add(ctx, files[i], st) })
 }

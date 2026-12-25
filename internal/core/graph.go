@@ -84,36 +84,118 @@ func family(lang string) string {
 	return lang
 }
 
+// cand is a definition with the values that resolve compares.
+type cand struct {
+	*Def
+	fam, dir string
+	class    int // see classFunc
+}
+
+const (
+	classFunc = iota // functions, variables and the like
+	classType
+	classFile
+)
+
+// compare orders candidates by family, class, folder and file. depth = 2 looks only at the first two.
+func (c cand) compare(o cand, depth int) int {
+	n := cmp.Or(strings.Compare(c.fam, o.fam), c.class-o.class)
+	if n == 0 && depth > 2 {
+		n = strings.Compare(c.dir, o.dir)
+	}
+	if n == 0 && depth > 3 {
+		n = strings.Compare(c.File, o.File)
+	}
+	return n
+}
+
+// resolver finds the definition of a name. Some names have ten thousand definitions, so it sorts them one time.
+type resolver struct {
+	byName map[string][]*Def
+	lang   map[string]string
+	sorted map[string][]cand
+	member map[string]map[string]*Def // name, family and class -> type -> its only member with this name, nil = several
+}
+
+func (r *resolver) cand(d *Def) cand {
+	c := cand{Def: d, fam: family(r.lang[d.File]), dir: "."}
+	if i := strings.LastIndexByte(d.File, '/'); i >= 0 {
+		c.dir = d.File[:i]
+	}
+	if d.Kind == "file" {
+		c.class = classFile
+	} else if isType(d.Kind) {
+		c.class = classType
+	}
+	return c
+}
+
 // resolve picks the definition that a name in a file most likely means.
 // Same file, then same folder, then the full repository. Several candidates in the closest place
 // give an edge only if exactly one is a member of the same type as the user of the name. If not, several = true.
-func resolve(cands []*Def, file, parent string, lang map[string]string, call bool) (to *Def, several bool) {
-	var near [3][]*Def
-	// A call means a function if there is one. If not, it makes a value of a type.
-	typed := !call || !slices.ContainsFunc(cands, func(d *Def) bool { return !isType(d.Kind) && family(lang[d.File]) == family(lang[file]) })
-	for _, d := range cands {
-		if isType(d.Kind) != typed || d.Kind == "file" || family(lang[d.File]) != family(lang[file]) {
-			continue
+func (r *resolver) resolve(name, file, parent string, call bool) (to *Def, several bool) {
+	cs, ok := r.sorted[name]
+	if !ok {
+		for _, d := range r.byName[name] {
+			cs = append(cs, r.cand(d))
 		}
-		i := 2
-		if d.File == file {
-			i = 0
-		} else if path.Dir(d.File) == path.Dir(file) {
-			i = 1
-		}
-		near[i] = append(near[i], d)
+		slices.SortFunc(cs, func(a, b cand) int { return a.compare(b, 4) })
+		r.sorted[name] = cs
 	}
-	for _, ds := range near {
-		if len(ds) > 1 {
-			if ds = slices.DeleteFunc(ds, func(d *Def) bool { return parent == "" || d.Parent != parent }); len(ds) != 1 {
-				return nil, true
+	want := r.cand(&Def{File: file})
+	same := func(depth int) []cand {
+		from, _ := slices.BinarySearchFunc(cs, want, func(c, w cand) int { return cmp.Or(c.compare(w, depth), 1) })
+		to, _ := slices.BinarySearchFunc(cs, want, func(c, w cand) int { return cmp.Or(c.compare(w, depth), -1) })
+		return cs[from:to]
+	}
+	// A call means a function if there is one. If not, it makes a value of a type.
+	want.class = classFile
+	typed := !call || len(same(2)) == 0
+	if want.class = classFunc; typed && call {
+		typed = len(same(2)) == 0
+	}
+	if typed {
+		want.class = classType
+	}
+	for depth := 4; depth > 2; depth-- {
+		ds := same(depth)
+		if len(ds) == 1 {
+			return ds[0].Def, false
+		}
+		for _, d := range ds {
+			if parent != "" && d.Parent == parent {
+				if to != nil {
+					return nil, true
+				}
+				to = d.Def
 			}
 		}
-		if len(ds) == 1 {
-			return ds[0], false
+		if len(ds) > 1 {
+			return to, to == nil
 		}
 	}
-	return nil, false
+	all := same(2)
+	if len(all) < 2 {
+		if len(all) == 1 {
+			return all[0].Def, false
+		}
+		return nil, false
+	}
+	key := fmt.Sprint(name, "\x00", want.fam, want.class)
+	m := r.member[key]
+	if m == nil {
+		m = map[string]*Def{"": nil}
+		for _, d := range all {
+			if _, twice := m[d.Parent]; twice {
+				m[d.Parent] = nil
+			} else {
+				m[d.Parent] = d.Def
+			}
+		}
+		r.member[key] = m
+	}
+	to = m[parent]
+	return to, to == nil
 }
 
 // graph returns all edges. It stays in memory until the index changes.
@@ -187,6 +269,7 @@ func (x *Index) load(ctx context.Context, only *Def) (*graph, error) {
 	if err := firstErr(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
+	find := &resolver{byName: byName, lang: g.lang, sorted: map[string][]cand{}, member: map[string]map[string]*Def{}}
 	type key struct{ from, to int64 }
 	type fkey struct{ from, to string }
 	es, fs := map[key]*edge{}, map[fkey]*fileEdge{}
@@ -255,8 +338,7 @@ func (x *Index) load(ctx context.Context, only *Def) (*graph, error) {
 		if err := rows.Scan(&file, &exact, &path, &def, &name, &call, &lines); err != nil {
 			return nil, err
 		}
-		c := byName[name]
-		if c == nil || exact && !fallback[use{file, name}] {
+		if byName[name] == nil || exact && !fallback[use{file, name}] {
 			continue
 		}
 		parent := ""
@@ -266,7 +348,7 @@ func (x *Index) load(ctx context.Context, only *Def) (*graph, error) {
 			}
 		}
 		n := strings.Count(lines, ",") + 1
-		to, several := resolve(c, path, parent, g.lang, call)
+		to, several := find.resolve(name, path, parent, call)
 		if several && call {
 			g.unsure[def] += n
 			g.maybe[name] += n
@@ -481,8 +563,8 @@ func (g *graph) fileGraph(out *Graph, level, focus string, limit int) {
 		}
 		return at[name]
 	}
-	for f, l := range g.lang {
-		if l != "" && under(f, focus) {
+	for _, f := range sortedKeys(g.lang) { // a folder always gets the same language
+		if l := g.lang[f]; l != "" && under(f, focus) {
 			add(unit(f), l)
 		}
 	}

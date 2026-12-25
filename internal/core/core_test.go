@@ -313,14 +313,14 @@ func TestParallelProcesses(t *testing.T) {
 
 func TestLockStopsWithContext(t *testing.T) {
 	x := setup(t)
-	unlock, err := x.lock(context.Background())
+	unlock, err := x.lock(context.Background(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	has(t, ask(t, x, "show", "check"), "func check") // questions do not need the lock
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	if _, err := x.lock(ctx); err == nil {
+	if _, err := x.lock(ctx, true); err == nil {
 		t.Error("two owners of one lock")
 	}
 	unlock()

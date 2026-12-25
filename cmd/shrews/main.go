@@ -18,10 +18,10 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
-	"charm.land/bubbles/v2/viewport"
-	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/term"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/kkuzar/Shrews/internal/core"
@@ -45,13 +45,18 @@ index             make or update the index in .shrews/. It skips what .gitignore
                   -exclude PATH   leave this folder or pattern out (repeat it for more)
                   -all            forget -only and -exclude. Without flags, the last choice stays.
                   A .shrewsrc file in the root does the same for the full team. Its lines are:
-                  include src/ | exclude *.gen.go | max-size 5MB
+                  include src/ | exclude *.gen.go | max-size 5MB (default: 2MB)
+                  .shrews/config.yaml is for you only; it leaves out .*/ (not .github/) and graphify-out/
 scip [FILE...]    run the installed SCIP indexers, or import SCIP files, for [exact] answers
-status            show what the index holds
+status            show what the index holds, and the progress of an index that runs in another process
+                  -skipped lists the files that are larger than max-size
+clean             delete all indexes, the graph data, the SCIP data and the log; .shrews/config.yaml stays
 report            show speed and hit rates from the local log. The log has only numbers and is never sent.
                   -delete removes it; SHREWS_LOG=off stops it
 
 View and connect
+tui               open a screen that shows the progress of the index, then all its numbers and the graph;
+                  its page Folders puts folders in the index or leaves them out
 graph [FOCUS]     open the relationship view. -level dir|file|symbol -depth N -limit N -addr HOST:PORT
                   -html FILE writes one page to share, -json writes the data, -no-open does not start a browser
 mcp               run an MCP server on stdin and stdout
@@ -79,6 +84,7 @@ func main() {
 	slog.SetDefault(slog.New(slog.DiscardHandler)) // Zoekt reports each shard
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	context.AfterFunc(ctx, stop) // a second Ctrl+C does not wait for the end of the work
 	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "shrews:", err)
 		stop()
@@ -107,15 +113,33 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 	case "agents":
 		fmt.Fprintf(out, agents, "shrews "+strings.ReplaceAll(core.Usage, "\n", "\nshrews "), core.Labels)
 		return nil
-	case "", "s", "search", "find", "show", "refs", "calls", "index", "scip", "status", "graph", "mcp", "report":
+	case "", "tui", "s", "search", "find", "show", "refs", "calls", "index", "scip", "status", "graph", "mcp", "report", "clean", "--clean":
 	default:
 		return fmt.Errorf("unknown command %q; see `shrews help`", cmd)
+	}
+	if cmd == "tui" && !tty {
+		return errors.New("`shrews tui` needs a terminal; use `shrews index` and `shrews status`")
 	}
 	root, err := core.FindRoot(dir)
 	if err != nil {
 		return err
 	}
-	if cmd == "" && !exists(root, ".shrews") && !exists(root, ".git") && !ask(ctx, in, out, root+" is not a Git repository. Index all files in it?") {
+	if cmd == "clean" || cmd == "--clean" {
+		if len(args) > 0 {
+			return errors.New("`shrews clean` has no arguments; for a different folder, use `shrews -C DIR clean`")
+		}
+		found, err := core.Clean(root)
+		if err != nil {
+			return err
+		}
+		if !found {
+			fmt.Fprintln(out, "no index in", root)
+			return nil
+		}
+		fmt.Fprintln(out, "deleted", filepath.Join(root, ".shrews"))
+		return nil
+	}
+	if (cmd == "" || cmd == "tui") && !exists(root, ".shrews") && !exists(root, ".git") && !ask(ctx, in, out, root+" is not a Git repository. Index all files in it?") {
 		return nil
 	}
 	x, err := core.Open(root)
@@ -130,11 +154,20 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 		}
 		return x.Report(out)
 	}
-	x.Log = func(f string, a ...any) { fmt.Fprintf(log, "shrews: "+f+"\n", a...) }
+	var width func() int
+	if isTerminal(log) {
+		width = func() int {
+			if w, _, err := term.GetSize(log.(*os.File).Fd()); err == nil && w > 0 {
+				return w
+			}
+			return 80
+		}
+	}
+	connect(x, log, width)
 	if cmd == "mcp" {
 		return serveMCP(ctx, x, in, out)
 	}
-	if tty && (cmd == "" || cmd == "index") {
+	if tty && (cmd == "" || cmd == "tui" || cmd == "index") {
 		if err := offerIgnore(ctx, root, in, out); err != nil {
 			return err
 		}
@@ -144,6 +177,24 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 			return err
 		}
 	}
+	if cmd == "status" {
+		if len(args) == 1 && args[0] == "-skipped" {
+			files, limit, err := x.TooLarge(ctx)
+			fmt.Fprintf(out, "%d files are larger than max-size (%s)\n", len(files), core.MB(limit))
+			for _, f := range files {
+				fmt.Fprintln(out, f)
+			}
+			return err
+		}
+		if running := x.Running(ctx); running != "" { // an update would wait for it, or do its work
+			s, err := x.Status(ctx)
+			fmt.Fprint(out, running+s)
+			return err
+		}
+	}
+	if cmd == "tui" {
+		return runHome(ctx, x, in, out, true)
+	}
 	t := time.Now()
 	st, err := x.Update(ctx, cmd == "" || cmd == "index" || cmd == "scip")
 	if err != nil {
@@ -151,15 +202,11 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 	}
 	switch cmd {
 	case "", "index":
-		fmt.Fprintf(out, "%d files: %d updated, %d removed, %d not parsed, in %s%s\n", st.Files, st.Updated, st.Removed, st.Failed, time.Since(t).Round(time.Millisecond), x.Note(ctx))
-		if st.TooLarge > 0 {
-			fmt.Fprintf(out, "%d files are larger than max-size and not in the index; see `shrews help`\n", st.TooLarge)
-		}
+		fmt.Fprintf(out, "%d files: %d updated, %d removed, %d not parsed, in %s%s\n%s", st.Files, st.Updated, st.Removed, st.Failed, time.Since(t).Round(time.Millisecond), x.Note(ctx), st.Skipped())
 		if cmd == "" {
-			x.Log = func(string, ...any) {} // it would write over the screen
-			_, err = tea.NewProgram(home{ctx: ctx, x: x, view: viewport.New(), note: "reading the graph…"}, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out)).Run()
+			return runHome(ctx, x, in, out, false)
 		}
-		return err
+		return nil
 	case "scip":
 		if len(args) > 0 {
 			return x.ImportSCIP(ctx, args...)
@@ -173,6 +220,34 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 		return graph(ctx, x, args, out)
 	}
 	return x.Run(ctx, out, append([]string{cmd}, args...))
+}
+
+// connect sends the messages and the progress of x to w. width is nil when w is not a terminal.
+func connect(x *core.Index, w io.Writer, width func() int) {
+	var mu sync.Mutex
+	live := func(s string) {
+		n := max(1, width()-1) // a full line would wrap
+		fmt.Fprintf(w, "\r%-*.*s\r", n, n, s)
+	}
+	x.Log = func(f string, a ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		if width != nil {
+			live("")
+		}
+		fmt.Fprintf(w, "shrews: "+f+"\n", a...)
+	}
+	if width != nil {
+		x.Live = func(s core.State) {
+			mu.Lock()
+			defer mu.Unlock()
+			if s.N == 0 {
+				live("")
+			} else {
+				live("shrews: " + s.String())
+			}
+		}
+	}
 }
 
 type list []string

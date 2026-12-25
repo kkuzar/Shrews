@@ -49,49 +49,56 @@ func (x *Index) files(ctx context.Context, where string) ([]fileInfo, error) {
 	return out, rows.Err()
 }
 
-// buildText writes all Zoekt shards to a new folder, then switches to it.
-func (x *Index) buildText(ctx context.Context) error {
-	t := time.Now()
+// textBuild is a new set of Zoekt shards in its own folder.
+type textBuild struct {
+	x         *Index
+	name, dir string
+	b         *index.Builder
+	added     map[string]bool
+}
+
+func (x *Index) newText() (*textBuild, error) {
+	t := &textBuild{x: x, name: fmt.Sprintf("zoekt-%d", time.Now().UnixNano()), added: map[string]bool{}}
+	t.dir = filepath.Join(x.Root, dirName, t.name)
+	// LargeFiles: without it Zoekt silently leaves out files with many different trigrams.
+	opts := index.Options{IndexDir: t.dir, DisableCTags: true, SizeMax: maxFileSize, ShardMax: 24 << 20, Parallelism: runtime.GOMAXPROCS(0) / 2, LargeFiles: []string{"**"}, RepositoryDescription: zoekt.Repository{Name: filepath.Base(x.Root)}}
+	opts.SetDefaults()
+	var err error
+	t.b, err = index.NewBuilder(opts)
+	return t, err
+}
+
+func (t *textBuild) add(d index.Document) error {
+	t.added[d.Name] = true
+	return t.b.Add(d)
+}
+
+func (t *textBuild) abort() {
+	t.b.Abort()
+	_ = os.RemoveAll(t.dir)
+}
+
+// buildText writes all Zoekt shards to a new folder, then switches to it. t = nil: it reads the files itself.
+func (x *Index) buildText(ctx context.Context, pr *progress, t *textBuild) error {
 	files, err := x.files(ctx, "ORDER BY path")
 	if err != nil {
+		if t != nil {
+			t.abort()
+		}
 		return err
 	}
-	name := fmt.Sprintf("zoekt-%d", time.Now().UnixNano())
-	dir := filepath.Join(x.Root, dirName, name)
-	// LargeFiles: without it Zoekt silently leaves out files with many different trigrams.
-	opts := index.Options{IndexDir: dir, DisableCTags: true, SizeMax: maxFileSize, ShardMax: 24 << 20, Parallelism: runtime.GOMAXPROCS(0) / 2, LargeFiles: []string{"**"}, RepositoryDescription: zoekt.Repository{Name: filepath.Base(x.Root)}}
-	opts.SetDefaults()
-	b, err := index.NewBuilder(opts)
-	if err != nil {
-		return err
-	}
-	added := map[int64]bool{}
-	for part := range slices.Chunk(files, 256) {
-		docs := make([]index.Document, len(part))
-		errs := make([]error, len(part))
-		var wg sync.WaitGroup
-		for i, f := range part {
-			wg.Go(func() {
-				docs[i].Name = f.path
-				if docs[i].Content, errs[i] = os.ReadFile(x.path(f.path)); errs[i] == nil {
-					index.DetermineLanguageIfUnknown(&docs[i]) // the slow step of Add
-				}
-			})
+	if t == nil {
+		pr.begin(phaseText, len(files))
+		if t, err = x.newText(); err != nil {
+			return err
 		}
-		wg.Wait()
-		for i, d := range docs {
-			if errs[i] != nil {
-				continue // the file stays live, so a later question reads it again
-			}
-			added[part[i].id] = true
-			err := b.Add(d)
-			if err = firstErr(err, ctx.Err()); err != nil {
-				b.Abort()
-				return firstErr(err, os.RemoveAll(dir))
-			}
+		if err := t.read(ctx, pr, files); err != nil {
+			t.abort()
+			return err
 		}
 	}
-	if err := b.Finish(); err != nil {
+	pr.begin(phaseTextSave, 0)
+	if err := t.b.Finish(); err != nil {
 		return err
 	}
 	tx, err := x.db.BeginTx(ctx, nil)
@@ -102,15 +109,23 @@ func (x *Index) buildText(ctx context.Context) error {
 	if _, err := tx.Exec("UPDATE file SET zok=0"); err != nil {
 		return err
 	}
-	for _, f := range files {
-		// A file that changed during the build stays live.
-		if st, err := os.Lstat(x.path(f.path)); added[f.id] && err == nil && st.Size() == f.size && st.ModTime().UnixNano() == f.mtime {
-			if _, err := tx.Exec("UPDATE file SET zok=1 WHERE id=?", f.id); err != nil {
+	fresh, err := tx.Prepare("UPDATE file SET zok=1 WHERE id=?")
+	if err != nil {
+		return err
+	}
+	paths, same := make([]string, len(files)), make([]bool, len(files))
+	for i, f := range files {
+		paths[i] = f.path
+	}
+	x.stat(paths, func(i int, st stat) { same[i] = st.size == files[i].size && st.mtime == files[i].mtime })
+	for i, f := range files {
+		if t.added[f.path] && same[i] { // a file that changed during the build stays live
+			if _, err := fresh.Exec(f.id); err != nil {
 				return err
 			}
 		}
 	}
-	if _, err := tx.Exec("INSERT INTO meta VALUES('zoekt',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", name); err != nil {
+	if _, err := tx.Exec("INSERT INTO meta VALUES('zoekt',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", t.name); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -118,11 +133,37 @@ func (x *Index) buildText(ctx context.Context) error {
 	}
 	// This process holds the lock, so all other folders are old.
 	for _, o := range listDir(filepath.Join(x.Root, dirName), "zoekt-*") {
-		if o != dir {
+		if o != t.dir {
 			_ = os.RemoveAll(o) // Windows can hold a shard open; the next build removes it
 		}
 	}
-	x.Log("text index: %d files in %s", len(files), since(t))
+	return nil
+}
+
+func (t *textBuild) read(ctx context.Context, pr *progress, files []fileInfo) error {
+	for part := range slices.Chunk(files, 256) {
+		docs := make([]index.Document, len(part))
+		errs := make([]error, len(part))
+		var wg sync.WaitGroup
+		for i, f := range part {
+			wg.Go(func() {
+				docs[i].Name = f.path
+				if docs[i].Content, errs[i] = readSource(t.x.path(f.path), f.size); errs[i] == nil {
+					index.DetermineLanguageIfUnknown(&docs[i]) // the slow step of Add
+				}
+			})
+		}
+		wg.Wait()
+		for i, d := range docs {
+			pr.done.Add(1)
+			if errs[i] != nil {
+				continue // the file stays live, so a later question reads it again
+			}
+			if err := firstErr(t.add(d), ctx.Err()); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
