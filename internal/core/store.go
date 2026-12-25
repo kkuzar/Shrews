@@ -409,6 +409,10 @@ func (x *Index) apply(ctx context.Context, todo map[string]fileInfo, gone []int6
 		return 0, err
 	}
 	if old == 0 {
+		// The first build changes the same pages many times: more memory writes them to the disk less often.
+		if _, err := tx.Exec("PRAGMA cache_size=-262144"); err != nil {
+			return 0, err
+		}
 		for name := range indexes {
 			if _, err := tx.Exec("DROP INDEX " + name); err != nil {
 				return 0, err
@@ -441,6 +445,9 @@ func (x *Index) apply(ctx context.Context, todo map[string]fileInfo, gone []int6
 	}
 	if old == 0 {
 		if err := addIndexes(tx); err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec("PRAGMA cache_size=-65536"); err != nil {
 			return 0, err
 		}
 	}
