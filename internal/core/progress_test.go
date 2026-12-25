@@ -21,7 +21,15 @@ func watch(x *Index, live bool) (logs, lines func() []string) {
 	var a, b []string
 	x.Log = func(f string, v ...any) { mu.Lock(); defer mu.Unlock(); a = append(a, fmt.Sprintf(f, v...)) }
 	if live {
-		x.Live = func(s string) { mu.Lock(); defer mu.Unlock(); b = append(b, s) }
+		x.Live = func(s State) {
+			mu.Lock()
+			defer mu.Unlock()
+			if s.N == 0 {
+				b = append(b, "")
+			} else {
+				b = append(b, s.String())
+			}
+		}
 	}
 	get := func(p *[]string) func() []string {
 		return func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(*p) }
@@ -93,7 +101,7 @@ func TestProgressTerminal(t *testing.T) {
 	})
 	equal(t, logs(), "[4/5] text: started", "[4/5] text: done in 1s", "[4/5] text: started")
 	got := lines()
-	if n := len(got); n < 30 || n > 7*5+1 {
+	if n := len(got); n < 30 || n > 7*5+3 { // and one for each start and for the end
 		t.Errorf("%d updates in 7 s", n)
 	}
 	if got[0] != "[4/5] text: 0s" || got[len(got)-1] != "" {
@@ -173,5 +181,25 @@ func TestTooLarge(t *testing.T) {
 	equal(t, files, "big.txt (0.5 MB)", "z.txt (1 MB)")
 	if st := update(t, x, true); st.TooLarge != 2 || st.MaxSize != limit {
 		t.Errorf("%+v", st)
+	}
+}
+
+// The update still writes after a stop, so the lock must stay until it ends.
+func TestLockOutlivesContext(t *testing.T) {
+	x := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	unlock, err := x.lock(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := x.startProgress(true)
+	p.begin(phaseTextSave, 0)
+	cancel()
+	time.Sleep(50 * time.Millisecond)
+	has(t, x.Running(context.Background()), "index running", "[5/5] text save")
+	p.stop(ctx.Err())
+	unlock()
+	if s := x.Running(context.Background()); s != "" {
+		t.Errorf("after the end: %s", s)
 	}
 }

@@ -53,6 +53,7 @@ Windows: get the zip from [Releases](https://github.com/kkuzar/Shrews/releases).
 ```sh
 cd your-repo
 shrews                        # make or update the index, then show it and its graph
+shrews tui                    # the same, with the progress on the screen and more numbers
 shrews find parse config file # I do not know the name
 shrews show Store.Open        # the source of one definition
 shrews refs Open              # who uses it, and in which function
@@ -62,6 +63,28 @@ shrews graph                  # the relationship view in your browser
 ```
 
 `shrews` without a command needs a terminal. In a script, use `shrews index`. The screen has two pages: the state of the index, and the folders with their connections. Press `g` for the full graph in your browser, `r` to update and `q` to quit.
+
+### Progress
+
+`shrews index` prints its progress on stderr. On a terminal, one line changes in place. In a log, there is a new line each 10 seconds:
+
+```
+shrews: [2/5] parse: started
+shrews: [2/5] parse: 210000/522482 files (40%), 720 files/s, 4m51s, ETA 7m13s
+shrews: [2/5] parse: done in 12m04s
+```
+
+| Phase | Work |
+| --- | --- |
+| 1 list | find the files and compare them with the index |
+| 2 parse | parse the changed files and store the symbols |
+| 3 save | build the database indexes and commit; the total is not known |
+| 4 text | read all files for the text index |
+| 5 text save | write the last text shards and commit; the total is not known |
+
+A phase without work does not show. The ETA is for one phase only, from the rate of the last 30 seconds.
+
+`shrews status` in a second terminal shows the progress of an index that runs, or tells that its process died. It does not wait. `shrews tui` shows all phases with a bar, then what is ready: the index, the graph, and if the graph has exact connections.
 
 A real answer:
 
@@ -77,6 +100,8 @@ internal/core/store.go
 ```
 
 The index is in `.shrews/`. That folder ignores itself in Git. On a terminal, `shrews` and `shrews index` also offer one time to add it to your `.gitignore`. Before each answer, Shrews reads the changed files again, so an answer is never older than your last save.
+
+`shrews clean` deletes the index, the graph data, the SCIP data and the local log of the repository. It does not touch your source code, and it stops if another process updates the index. The next question or `shrews index` makes a new index.
 
 ### How far to trust an answer
 
@@ -124,6 +149,8 @@ include docs/
 exclude *.gen.go
 max-size 5MB
 ```
+
+Without `max-size`, the limit is 2 MB. `shrews status -skipped` lists the files that are larger.
 
 A file must pass the flags and `.shrewsrc`. While the index is partial, `shrews status` and each empty answer say so.
 

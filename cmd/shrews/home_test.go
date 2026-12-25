@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
@@ -89,7 +90,7 @@ func TestHome(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", "") // no browser starts
-	var m tea.Model = home{ctx: ctx, x: x, view: viewport.New()}
+	var m tea.Model = home{ctx: ctx, x: x, view: viewport.New(), live: true}
 	send := func(msg tea.Msg) (cmd tea.Cmd) { m, cmd = m.Update(msg); return cmd }
 	see := func(want string) {
 		t.Helper()
@@ -99,6 +100,8 @@ func TestHome(t *testing.T) {
 	}
 	send(tea.WindowSizeMsg{Width: 100, Height: 30})
 	send(m.Init()())
+	see("✓ index  3 files: 3 updated, 0 removed, 0 not parsed")
+	see("✓ graph  3 folders, 1 connections: syntax only")
 	see("files 3")
 	send(tea.KeyPressMsg{Code: tea.KeyTab})
 	see("╌╌ 1 ╌╌▶ a")
@@ -117,6 +120,10 @@ func TestHome(t *testing.T) {
 	}
 	cmd := send(tea.KeyPressMsg{Code: 'r', Text: "r"})
 	see("updating…")
+	see("· [1/5] list")
+	if send(tea.KeyPressMsg{Code: 'r', Text: "r"}) != nil {
+		t.Error("a second r starts a second update")
+	}
 	send(cmd())
 	send(tea.KeyPressMsg{Code: tea.KeyTab})
 	see("files 4")
@@ -127,4 +134,57 @@ func TestHome(t *testing.T) {
 	cancel()
 	send(m.Init()())
 	see("error: ")
+}
+
+func TestHomeProgress(t *testing.T) {
+	var m tea.Model = home{view: viewport.New(), busy: true}
+	at := time.Now()
+	see := func(want string) {
+		t.Helper()
+		if s := m.View().Content; !strings.Contains(s, want) {
+			t.Errorf("no %q in\n%s", want, s)
+		}
+	}
+	for _, msg := range []tea.Msg{
+		tea.WindowSizeMsg{Width: 100, Height: 30},
+		message("[1/5] list: started"), message("[a].h: the syntax tree is too deep"),
+		core.State{N: 1, Phase: "[1/5] list", Start: at, Now: at},
+		core.State{N: 2, Phase: "[2/5] parse", Total: 100, Start: at.Add(3 * time.Second), Now: at.Add(3 * time.Second)},
+		core.State{N: 2, Phase: "[2/5] parse", Done: 50, Total: 100, Rate: 5, Start: at.Add(3 * time.Second), Now: at.Add(13 * time.Second)},
+	} {
+		m, _ = m.Update(msg)
+	}
+	see("✓ [1/5] list: 3s")
+	see("▸ [2/5] parse: 50/100 files (50%), 5 files/s, 10s, ETA 10s")
+	see(strings.Repeat("█", 25) + strings.Repeat("░", 25))
+	see("· [3/5] save")
+	see("[a].h: the syntax tree is too deep")
+	if s := m.View().Content; strings.Contains(s, "started") {
+		t.Errorf("a phase is there two times:\n%s", s)
+	}
+	m, _ = m.Update(core.State{N: 3, Phase: "[3/5] save", Start: at.Add(23 * time.Second), Now: at.Add(23 * time.Second)})
+	see("✓ [2/5] parse: 100/100 files (100%), 5 files/s, 20s")
+	m, _ = m.Update(core.State{})
+	see("✓ [3/5] save: 0s")
+	see("▸ reading the graph…")
+	m, _ = m.Update(loaded{pages: [2]string{"ready\n", ""}})
+	see("last update:")
+	see("✓ [3/5] save: 0s")
+	m, _ = m.Update(core.State{N: 1, Phase: "[1/5] list", Start: at, Now: at})
+	if n := len(m.(home).steps); n != 1 {
+		t.Errorf("%d phases after a new start, want 1", n)
+	}
+}
+
+func TestSummary(t *testing.T) {
+	g := &core.Graph{Nodes: make([]core.Node, 2), Edges: []core.Edge{{P: "exact"}, {P: "syntax"}}, Truncated: true}
+	s := summary(core.Stats{TooLarge: 7, MaxSize: 2 << 20}, g, time.Second)
+	for _, want := range []string{"2 connections, only the most connected: 1 exact, 1 syntax", "! 7 files are larger than max-size (2 MB)"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in %s", want, s)
+		}
+	}
+	if s := summary(core.Stats{}, &core.Graph{}, 0); !strings.Contains(s, "– graph  no connections") {
+		t.Error(s)
+	}
 }

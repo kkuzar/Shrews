@@ -48,7 +48,7 @@ func TestCommands(t *testing.T) {
 	if b, err := os.ReadFile(page); err != nil || !bytes.Contains(b, []byte("<canvas")) {
 		t.Errorf("exported page: %v", err)
 	}
-	for _, bad := range []string{"fly", "show", "graph -level moon -json", "graph -addr 0.0.0.0:0 -no-open", "graph -bad", "index -bad", "index -only [", "scip none.scip"} {
+	for _, bad := range []string{"fly", "tui", "show", "graph -level moon -json", "graph -addr 0.0.0.0:0 -no-open", "graph -bad", "index -bad", "index -only [", "scip none.scip"} {
 		if err := run(context.Background(), append([]string{"-C", dir}, strings.Fields(bad)...), nil, io.Discard, io.Discard); err == nil {
 			t.Errorf("%s: no error", bad)
 		}
@@ -134,9 +134,10 @@ func TestConnect(t *testing.T) {
 	}
 	b.Reset()
 	connect(x, &b, func() int { return 16 })
-	x.Live("0123456789")
+	x.Live(core.State{N: 1, Phase: "0123456789"})
+	x.Live(core.State{})
 	x.Log("done")
-	if want := "\rshrews: 0123456\r" + "\r               \r" + "shrews: done\n"; b.String() != want {
+	if want := "\rshrews: 0123456\r" + strings.Repeat("\r               \r", 2) + "shrews: done\n"; b.String() != want {
 		t.Errorf("terminal: %q, want %q", &b, want)
 	}
 }
@@ -183,6 +184,9 @@ func TestStatusOfOtherProcess(t *testing.T) {
 			t.Errorf("no %q in %s", want, &b)
 		}
 	}
+	if err := run(context.Background(), []string{"-C", dir, "clean"}, nil, io.Discard, io.Discard); err == nil {
+		t.Error("clean deletes an index that another process writes")
+	}
 	status(`^index running \(process \d+\): \[2/5\] parse: 0/1 files \(0%\), 0 files/s, 0s; last update \d+s ago\nroot `)
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
@@ -193,4 +197,28 @@ func TestStatusOfOtherProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	status(`^root .*\nfiles 1,`)
+}
+
+func TestClean(t *testing.T) {
+	dir := repo(t)
+	for _, c := range []struct{ args, want string }{
+		{"clean", "no index in"}, {"index", "1 updated"}, {"clean", "deleted"}, {"--clean", "no index in"}, {"index", "1 updated"},
+	} {
+		var out bytes.Buffer
+		if err := run(context.Background(), []string{"-C", dir, c.args}, nil, &out, io.Discard); err != nil || !strings.Contains(out.String(), c.want) {
+			t.Errorf("%s: %v, no %q in %s", c.args, err, c.want, &out)
+		}
+		if c.args != "index" && exists(dir, ".shrews") {
+			t.Errorf("%s: the folder is there", c.args)
+		}
+	}
+	if err := run(context.Background(), []string{"-C", dir, "clean", "src"}, nil, io.Discard, io.Discard); err == nil || !exists(dir, ".shrews") {
+		t.Errorf("clean with an argument: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".shrews", "lock.db"), []byte("damaged"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(context.Background(), []string{"-C", dir, "clean"}, nil, io.Discard, io.Discard); err != nil || exists(dir, ".shrews") || !exists(dir, "a.go") {
+		t.Errorf("damaged lock file: %v", err)
+	}
 }

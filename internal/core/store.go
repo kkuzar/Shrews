@@ -74,7 +74,7 @@ type Index struct {
 	Root    string
 	Version string                        // of the program, for the log
 	Log     func(format string, a ...any) // progress messages; never part of an answer. Several goroutines call it
-	Live    func(line string)             // replaces the last live line on a terminal; nil = the progress goes to Log
+	Live    func(State)                   // shows the progress on a terminal, N = 0 at the end; nil = it goes to Log
 	db      *sql.DB
 	mu      sync.Mutex
 	g       *graph
@@ -174,7 +174,7 @@ func (x *Index) lock(ctx context.Context, wait bool) (unlock func(), err error) 
 		return nil, err
 	}
 	for told := false; ; told = true {
-		tx, err := db.BeginTx(ctx, nil)
+		tx, err := db.BeginTx(context.WithoutCancel(ctx), nil) // a stop of ctx must not free the lock before the update ends
 		if err == nil {
 			if wait {
 				_ = os.Remove(x.progressFile()) // from a process that died
@@ -195,8 +195,29 @@ func (x *Index) lock(ctx context.Context, wait bool) (unlock func(), err error) 
 	}
 }
 
+// Clean deletes the index folder of root: all indexes, the SCIP data and the log. It tells if there was one.
+func Clean(root string) (bool, error) {
+	dir := filepath.Join(root, dirName)
+	if !fileExists(dir) {
+		return false, nil
+	}
+	unlock, err := (&Index{Root: root}).lock(context.Background(), false)
+	var busy *sqlite.Error
+	if errors.As(err, &busy) && busy.Code()&0xff == sqlite3.SQLITE_BUSY {
+		return true, errors.New("another shrews process updates the index; stop it first")
+	}
+	if err == nil { // a damaged lock file must not stop the deletion
+		unlock() // Windows does not delete open files
+	}
+	return true, os.RemoveAll(dir)
+}
+
 // Close closes the index.
-func (x *Index) Close() error { return x.db.Close() }
+func (x *Index) Close() error {
+	x.mu.Lock() // an update that was told to stop can still run
+	defer x.mu.Unlock()
+	return x.db.Close()
+}
 
 func (x *Index) path(rel string) string { return filepath.Join(x.Root, filepath.FromSlash(rel)) }
 
@@ -264,6 +285,14 @@ func (x *Index) read(f fileInfo) *parsed {
 type Stats struct {
 	Files, Updated, Removed, Failed, TooLarge int
 	MaxSize                                   int64
+}
+
+// Skipped tells how many files are too large, or "".
+func (s Stats) Skipped() string {
+	if s.TooLarge == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d files are larger than max-size (%s) and not in the index; `shrews status -skipped` lists them\n", s.TooLarge, MB(s.MaxSize))
 }
 
 type change struct {
@@ -637,11 +666,14 @@ func (x *Index) Status(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var size int64
-	_ = filepath.WalkDir(filepath.Join(x.Root, dirName), func(_ string, d fs.DirEntry, err error) error {
+	var size, text int64
+	_ = filepath.WalkDir(filepath.Join(x.Root, dirName), func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			if i, err := d.Info(); err == nil {
 				size += i.Size()
+				if filepath.Ext(p) == ".zoekt" {
+					text += i.Size()
+				}
 			}
 		}
 		return nil
@@ -650,25 +682,33 @@ func (x *Index) Status(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s := fmt.Sprintf("root %s\nfiles %d, definitions %d, reference groups %d\nSCIP: %d files, %d symbols\nchanged since the text index: %d files (searched live)\nparse failures: %d files (text search only)\nindex size %.1f MB\n",
-		x.Root, files, defs, refs, exact, syms, live, bad, float64(size)/1e6)
+	s := fmt.Sprintf("root %s\nfiles %d, definitions %d, reference groups %d\nSCIP: %d files, %d symbols\nchanged since the text index: %d files (searched live)\nparse failures: %d files (text search only)\nindex size %.1f MB (text index %.1f MB)\n",
+		x.Root, files, defs, refs, exact, syms, live, bad, float64(size)/1e6, float64(text)/1e6)
 	for from, sc := range map[string]Scope{ConfigName: conf, "shrews index": flags} {
 		if sc.String() != "" {
 			s += fmt.Sprintf("partial index (%s): %s\n", from, sc)
 		}
 	}
-	rows, err := x.db.QueryContext(ctx, "SELECT lang, count(*) FROM file WHERE lang<>'' GROUP BY 1 ORDER BY 2 DESC")
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var l string
-		var n int
-		if err := rows.Scan(&l, &n); err != nil {
+	for _, q := range []string{
+		"SELECT lang, count(*) FROM file WHERE lang<>'' GROUP BY 1 ORDER BY 2 DESC",
+		"SELECT 'kind '||kind, count(*) FROM def WHERE kind<>'file' GROUP BY 1 ORDER BY 2 DESC",
+	} {
+		rows, err := x.db.QueryContext(ctx, q)
+		if err != nil {
 			return "", err
 		}
-		s += fmt.Sprintf("  %s %d\n", l, n)
+		defer rows.Close()
+		for rows.Next() {
+			var l string
+			var n int
+			if err := rows.Scan(&l, &n); err != nil {
+				return "", err
+			}
+			s += fmt.Sprintf("  %s %d\n", l, n)
+		}
+		if err := rows.Err(); err != nil {
+			return "", err
+		}
 	}
-	return s, rows.Err()
+	return s, nil
 }

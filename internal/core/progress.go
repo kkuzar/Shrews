@@ -19,8 +19,8 @@ const (
 	etaAfter   = 5 * time.Second // before this, the rate says little
 )
 
-// phases of an update. An update leaves out the phases that have no work.
-var phases = [...]string{"list", "parse", "save", "text", "text save"}
+// Phases of an update. An update leaves out the phases that have no work.
+var Phases = [...]string{"list", "parse", "save", "text", "text save"}
 
 const (
 	phaseList = iota
@@ -30,16 +30,17 @@ const (
 	phaseTextSave
 )
 
-// state is one moment of an update. The process that holds the lock writes it to a file for `shrews status`.
-type state struct {
+// State is one moment of an update. The process that holds the lock writes it to a file for `shrews status`.
+type State struct {
 	PID         int
-	Phase       string
-	Done, Total int64 // Total = 0: not known, or no files
+	N           int    // 1 = the first of Phases, 0 = nothing runs
+	Phase       string // [1/5] list
+	Done, Total int64  // Total = 0: not known, or no files
 	Rate        float64
 	Start, Now  time.Time
 }
 
-func (s state) String() string {
+func (s State) String() string {
 	d := s.Now.Sub(s.Start)
 	if s.Total == 0 {
 		return s.Phase + ": " + clock(d)
@@ -76,7 +77,7 @@ type progress struct {
 	wg     sync.WaitGroup
 	mu     sync.Mutex // for the fields below
 	quiet  bool       // only write the file
-	now    state
+	now    State
 	recent []sample // one for each second of rateWindow
 	logged time.Time
 }
@@ -106,11 +107,14 @@ func (p *progress) begin(phase, total int) {
 	p.end()
 	t := time.Now()
 	p.done.Store(0)
-	p.now = state{PID: os.Getpid(), Phase: fmt.Sprintf("[%d/%d] %s", phase+1, len(phases), phases[phase]), Total: int64(total), Start: t, Now: t}
+	p.now = State{PID: os.Getpid(), N: phase + 1, Phase: fmt.Sprintf("[%d/%d] %s", phase+1, len(Phases), Phases[phase]), Total: int64(total), Start: t, Now: t}
 	p.recent, p.logged = []sample{{t, 0}}, t
 	p.save()
 	if !p.quiet {
 		p.x.Log("%s: started", p.now.Phase)
+		if p.x.Live != nil {
+			p.x.Live(p.now)
+		}
 	}
 }
 
@@ -126,10 +130,13 @@ func (p *progress) stop(err error) {
 	p.wg.Wait()
 	if err == nil {
 		p.end()
-	} else if p.x.Live != nil {
-		p.x.Live("")
 	}
-	_ = os.Remove(p.x.progressFile())
+	if p.x.Live != nil {
+		p.x.Live(State{})
+	}
+	if file := p.x.progressFile(); os.Remove(file) != nil { // on Windows, while another process reads it
+		_ = os.WriteFile(file, []byte("{}"), 0o644)
+	}
 }
 
 func (p *progress) tick() {
@@ -149,7 +156,7 @@ func (p *progress) tick() {
 	switch {
 	case p.quiet:
 	case p.x.Live != nil:
-		p.x.Live(p.now.String())
+		p.x.Live(p.now)
 	case t.Sub(p.logged) >= logEvery:
 		p.logged = t
 		p.x.Log("%s", p.now)
@@ -170,8 +177,8 @@ func (p *progress) save() {
 // Running tells what another process does with the index, or where it died. It never waits for the lock.
 func (x *Index) Running(ctx context.Context) string {
 	b, err := os.ReadFile(x.progressFile())
-	var s state
-	if err != nil || json.Unmarshal(b, &s) != nil {
+	var s State
+	if err != nil || json.Unmarshal(b, &s) != nil || s.N == 0 {
 		return ""
 	}
 	ago := clock(time.Since(s.Now))

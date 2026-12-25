@@ -10,7 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
@@ -73,13 +75,18 @@ func offerIgnore(ctx context.Context, root string, in io.Reader, out io.Writer) 
 	return os.WriteFile(file, append(old, ".shrews/\n"...), 0o644)
 }
 
-// home is the screen of `shrews` without a command.
+// home is the screen of `shrews tui`, and of `shrews` without a command.
 type home struct {
 	ctx   context.Context
 	x     *core.Index
 	view  viewport.Model
 	pages [2]string // see tabs
 	page  int
+	live  bool         // `shrews tui`: with the progress and all numbers
+	busy  bool         // an update runs, and live
+	steps []core.State // the phases of the last update
+	runs  bool         // the last one of steps still runs
+	log   []string     // the last messages
 	note  string
 	url   string // of the graph server, after the first use
 }
@@ -91,8 +98,35 @@ type loaded struct {
 	err   error
 }
 
+type message string
+
+var phaseLine = regexp.MustCompile(`^\[\d+/\d+\] `)
+
+// runHome shows the screen until the user leaves it. With live = false the index is ready.
+func runHome(ctx context.Context, x *core.Index, in io.Reader, out io.Writer, live bool) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // stops the update, then x.Close waits for its end
+	h := home{ctx: ctx, x: x, view: viewport.New(), live: live, busy: live}
+	if !live {
+		h.note = "reading the graph…"
+	}
+	p := tea.NewProgram(h, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out))
+	x.Log, x.Live = func(string, ...any) {}, nil // they would write over the screen
+	if live {
+		x.Log = func(f string, a ...any) { p.Send(message(fmt.Sprintf(f, a...))) }
+		x.Live = func(s core.State) { p.Send(s) }
+	}
+	m, err := p.Run()
+	if m, ok := m.(home); ok && m.busy {
+		fmt.Fprintln(out, "stopping the update; Ctrl+C stops it at once")
+	}
+	return err
+}
+
 func (h home) load() tea.Msg {
-	if _, err := h.x.Update(h.ctx, true); err != nil {
+	t := time.Now()
+	st, err := h.x.Update(h.ctx, true)
+	if err != nil {
 		return loaded{err: err}
 	}
 	status, err := h.x.Status(h.ctx)
@@ -103,7 +137,88 @@ func (h home) load() tea.Msg {
 	if err != nil {
 		return loaded{err: err}
 	}
+	if h.live {
+		status = summary(st, g, time.Since(t)) + status
+	}
 	return loaded{pages: [2]string{status, draw(g)}}
+}
+
+// summary tells what is ready: the index, and the graph that comes from it.
+func summary(st core.Stats, g *core.Graph, took time.Duration) string {
+	exact, more := 0, ""
+	for _, e := range g.Edges {
+		if e.P == "exact" {
+			exact++
+		}
+	}
+	if g.Truncated {
+		more = ", only the most connected"
+	}
+	s := fmt.Sprintf("✓ index  %d files: %d updated, %d removed, %d not parsed, in %s\n", st.Files, st.Updated, st.Removed, st.Failed, took.Round(time.Millisecond))
+	switch {
+	case len(g.Edges) == 0:
+		s += "– graph  no connections between folders; press g for files and symbols\n"
+	case exact == 0:
+		s += fmt.Sprintf("✓ graph  %d folders, %d connections%s: syntax only, `shrews scip` adds exact ones\n", len(g.Nodes), len(g.Edges), more)
+	default:
+		s += fmt.Sprintf("✓ graph  %d folders, %d connections%s: %d exact, %d syntax\n", len(g.Nodes), len(g.Edges), more, exact, len(g.Edges)-exact)
+	}
+	if t := st.Skipped(); t != "" {
+		s += "! " + t
+	}
+	return s + "\n"
+}
+
+// step adds the state of a phase. The start of a phase is the end of the phase before.
+func (h *home) step(s core.State) {
+	n := len(h.steps)
+	switch {
+	case n > 0 && h.steps[n-1].N == s.N:
+		h.steps[n-1] = s
+		return
+	case n > 0 && h.steps[n-1].N > s.N:
+		h.steps, h.log = nil, nil // a new update
+	case n > 0:
+		h.steps[n-1] = finish(h.steps[n-1], s.Start)
+	}
+	h.steps = append(h.steps, s)
+}
+
+func finish(s core.State, at time.Time) core.State {
+	s.Now, s.Done, s.Rate = at, s.Total, 0
+	if d := at.Sub(s.Start).Seconds(); d > 0 {
+		s.Rate = float64(s.Total) / d
+	}
+	return s
+}
+
+// progress shows all phases, with a bar for the phase that runs.
+func (h home) progress() string {
+	var b strings.Builder
+	last := 0
+	for i, s := range h.steps {
+		mark := "✓"
+		if h.runs && i == len(h.steps)-1 {
+			mark = "▸"
+		}
+		fmt.Fprintf(&b, "%s %s\n", mark, s)
+		if last = s.N; mark == "▸" && s.Total > 0 {
+			const width = 50
+			full := int(width * s.Done / s.Total)
+			fmt.Fprintf(&b, "  %s%s\n", strings.Repeat("█", full), strings.Repeat("░", width-full))
+		}
+	}
+	if h.busy && len(h.steps) > 0 && !h.runs {
+		b.WriteString("▸ reading the graph…\n")
+	} else if h.busy {
+		for i, name := range core.Phases[last:] {
+			fmt.Fprintf(&b, "· [%d/%d] %s\n", last+i+1, len(core.Phases), name)
+		}
+	}
+	if h.busy {
+		b.WriteString("\n" + strings.Join(h.log, "\n"))
+	}
+	return b.String()
 }
 
 // draw shows each folder with the folders that it uses.
@@ -143,12 +258,27 @@ func (h home) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		h.view.SetWidth(msg.Width)
 		h.view.SetHeight(max(1, msg.Height-4)) // tabs, note, keys and one empty line
 		return h, nil
+	case core.State:
+		if h.runs = msg.N > 0; h.runs {
+			h.step(msg)
+		}
+		return h, nil
+	case message:
+		if !phaseLine.MatchString(string(msg)) { // the list has the phases
+			h.log = append(h.log, string(msg))
+			h.log = h.log[max(0, len(h.log)-8):]
+		}
+		return h, nil
 	case loaded:
+		h.busy = false
 		if h.note = ""; msg.err != nil {
 			h.note = "error: " + msg.err.Error()
 			return h, nil
 		}
 		h.pages = msg.pages
+		if n := len(h.steps); n > 0 {
+			h.pages[0] += "\nlast update:\n" + h.progress()
+		}
 		h.view.SetContent(h.pages[h.page])
 		return h, nil
 	case tea.KeyPressMsg:
@@ -161,7 +291,10 @@ func (h home) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			h.view.GotoTop()
 			return h, nil
 		case "r":
-			h.note = "updating…"
+			if h.busy {
+				return h, nil
+			}
+			h.busy, h.note, h.steps, h.log = h.live, "updating…", nil, nil
 			return h, h.load
 		case "g":
 			if h.url == "" {
@@ -188,7 +321,12 @@ func (h home) View() tea.View {
 		bar += lipgloss.NewStyle().Padding(0, 1).Reverse(i == h.page).Render(t)
 	}
 	keys := lipgloss.NewStyle().Faint(true).Render("tab page · ↑↓ scroll · g graph in the browser · r update · q quit")
-	v := tea.NewView(bar + "\n\n" + h.view.View() + "\n" + h.note + "\n" + keys)
+	body := h.view.View()
+	if h.busy {
+		size := lipgloss.NewStyle().MaxWidth(h.view.Width())
+		body = size.Height(h.view.Height()).MaxHeight(h.view.Height()).Render(h.progress())
+	}
+	v := tea.NewView(bar + "\n\n" + body + "\n" + h.note + "\n" + keys)
 	v.AltScreen = true
 	return v
 }
