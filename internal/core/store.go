@@ -71,11 +71,12 @@ func addIndexes(tx *sql.Tx) error {
 
 // Index is an open index of one repository.
 type Index struct {
-	Root string
-	Log  func(format string, a ...any) // progress messages; never part of an answer
-	db   *sql.DB
-	mu   sync.Mutex
-	g    *graph
+	Root    string
+	Version string                        // of the program, for the log
+	Log     func(format string, a ...any) // progress messages; never part of an answer
+	db      *sql.DB
+	mu      sync.Mutex
+	g       *graph
 }
 
 // FindRoot goes up from dir to the closest folder with an index or a Git repository.
@@ -195,7 +196,7 @@ type fileInfo struct {
 	path        string
 	size, mtime int64
 	hash        int64 // of the content
-	zok         bool // the text shards hold this version
+	zok         bool  // the text shards hold this version
 }
 
 type parsed struct {
@@ -257,7 +258,7 @@ type change struct {
 	todo map[string]fileInfo
 	gone []int64
 	same []fileInfo // new time, old content: after `git checkout` and back, for example
-	text bool // the text index must be built again
+	text bool       // the text index must be built again
 }
 
 // diff compares the disk with the index.
@@ -313,6 +314,14 @@ func (x *Index) diff(ctx context.Context, full bool) (c change, l *lister, err e
 func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	e, cmd, start := event{}, "update", time.Now()
+	if full {
+		cmd = "index"
+	}
+	defer func() {
+		e.Files, e.Changed, e.Failed, e.Skipped = st.Files, st.Updated+st.Removed, st.Failed, st.TooLarge
+		x.record(cmd, e, start, err)
+	}()
 	c, l, err := x.diff(ctx, full)
 	if err != nil {
 		return st, err
@@ -332,6 +341,7 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 			return st, err
 		}
 	}
+	e.List = time.Since(start).Milliseconds()
 	st = Stats{Files: len(l.files), Updated: len(c.todo), Removed: len(c.gone), TooLarge: l.tooLarge}
 	if len(c.todo)+len(c.gone) > 0 {
 		if len(c.todo) > maxOverlay {
@@ -341,9 +351,12 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 			return st, err
 		}
 		x.g = nil
+		e.Parse = time.Since(start).Milliseconds() - e.List
 	}
 	if c.text {
+		t := time.Now()
 		err = x.buildText(ctx)
+		e.Text = time.Since(t).Milliseconds()
 	}
 	return st, err
 }
@@ -396,6 +409,10 @@ func (x *Index) apply(ctx context.Context, todo map[string]fileInfo, gone []int6
 		return 0, err
 	}
 	if old == 0 {
+		// The first build changes the same pages many times: more memory writes them to the disk less often.
+		if _, err := tx.Exec("PRAGMA cache_size=-262144"); err != nil {
+			return 0, err
+		}
 		for name := range indexes {
 			if _, err := tx.Exec("DROP INDEX " + name); err != nil {
 				return 0, err
@@ -428,6 +445,9 @@ func (x *Index) apply(ctx context.Context, todo map[string]fileInfo, gone []int6
 	}
 	if old == 0 {
 		if err := addIndexes(tx); err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec("PRAGMA cache_size=-65536"); err != nil {
 			return 0, err
 		}
 	}

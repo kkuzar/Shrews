@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 )
 
 type edge struct {
@@ -350,7 +351,8 @@ func (g *graph) node(id int64) Node {
 }
 
 // Graph returns the folders, files or symbols around focus. An empty focus gives the full repository.
-func (x *Index) Graph(ctx context.Context, level, focus string, depth, limit int) (*Graph, error) {
+func (x *Index) Graph(ctx context.Context, level, focus string, depth, limit int) (_ *Graph, err error) {
+	defer func(t time.Time) { x.record("graph", event{}, t, err) }(time.Now())
 	g, err := x.graph(ctx)
 	if err != nil {
 		return nil, err

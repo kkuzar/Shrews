@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/scip-code/scip/bindings/go/scip"
 )
@@ -92,9 +93,11 @@ func tail(s string, n int) string { return s[max(0, len(s)-n):] }
 
 // ImportSCIP replaces the exact data with the content of SCIP files.
 // It skips documents that changed after the SCIP file was made: their line numbers are wrong.
-func (x *Index) ImportSCIP(ctx context.Context, paths ...string) error {
+func (x *Index) ImportSCIP(ctx context.Context, paths ...string) (err error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	im, start := &importer{syms: map[string]int64{}, done: map[int64]bool{}}, time.Now()
+	defer func() { x.record("scip", event{Files: len(im.done), Skipped: im.skipped}, start, err) }()
 	unlock, err := x.lock(ctx)
 	if err != nil {
 		return err
@@ -108,7 +111,7 @@ func (x *Index) ImportSCIP(ctx context.Context, paths ...string) error {
 	if _, err := tx.Exec("DELETE FROM occ; DELETE FROM sym; UPDATE file SET scip=0; INSERT INTO meta VALUES('gen',1) ON CONFLICT(k) DO UPDATE SET v=v+1"); err != nil {
 		return err
 	}
-	im := &importer{tx: tx, syms: map[string]int64{}, done: map[int64]bool{}}
+	im.tx = tx
 	for _, p := range paths {
 		if err := im.file(ctx, x, p); err != nil {
 			return fmt.Errorf("%s: %w", p, err)

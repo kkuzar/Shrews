@@ -139,9 +139,9 @@ Claude Sonnet 5.6 answered code questions with four sets of tools. All answers o
 | ripgrep | $0.0213 (1,454) | $0.0378 (1,718) |
 | semble + codegraph + graphify | $0.0295 (2,845) | $0.0370 (2,462) |
 
-The samples are small, so read Shrews and Zoekt + SCIP as equal. The Linux numbers of the other sets come from an earlier test.
+The samples are small, so read Shrews and Zoekt + SCIP as equal. The Linux numbers of the other sets come from an earlier test. A mistake in our test script left 18 files of the Linux tasks without SCIP data in Shrews, so its cost there may be too high.
 
-Index time: about 1 s for 1,500 files, 5 to 8 s for FFmpeg (10,279 files, 339 MB index), 4.3 to 5.8 min for Linux (98,000 files, 5.7 GB index).
+Index time: about 1 s for 1,500 files, 5 to 8 s for FFmpeg (10,279 files, 339 MB index), 2.5 to 3.5 min for Linux (98,000 files, 5.7 GB index, up to 2.8 GB of memory; v0.1.0 needed 4.3 to 5.8 min).
 
 ## Limits
 
@@ -149,8 +149,12 @@ Index time: about 1 s for 1,500 files, 5 to 8 s for FFmpeg (10,279 files, 339 MB
 - SCIP data is from the time of the run. In files that changed later, Shrews uses the syntax tree. Run `shrews scip` again after large changes.
 - `find` compares words (with word stems), not ideas. An embeddings tool such as semble finds more when your words are not in the code.
 - The tree-sitter port is not byte-for-byte equal to the C version. On about 3,850 real files it gave the same definitions in 14 of the languages, and small differences in C#, Kotlin, Swift and TypeScript, most of them in files with syntax that one of the grammars does not know. A file that does not parse stays in the text search.
-- On a very large repository (the Linux kernel, 98,000 files) each question takes about 0.7 s, and up to 4 s on a busy computer, because Shrews examines all files for changes. The symbol graph of the full kernel is too large for the view; give a focus or index a part.
+- On a very large repository (the Linux kernel, 98,000 files) each question takes about 0.25 s (v0.1.0: 0.7 s), and more on a busy computer, because Shrews examines all files for changes. The symbol graph of the full kernel is too large for the view; give a focus or index a part.
 - Do not put the index on a network drive: SQLite locks are not reliable there.
+
+## Help to improve Shrews
+
+`shrews report` prints speed and hit rates from a local log. The log has only numbers, such as times and counts, and Shrews never sends it. `shrews report -delete` removes it, and `SHREWS_LOG=off` stops it.
 
 ## Develop
 

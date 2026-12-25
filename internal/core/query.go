@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Usage describes the questions. The CLI, the MCP server and `shrews agents` all show this text.
@@ -99,6 +100,17 @@ func (x *Index) Run(ctx context.Context, w io.Writer, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("no command. Use:\n%s", Usage)
 	}
+	m, start := &meter{Writer: w}, time.Now()
+	err := x.run(ctx, m, args)
+	cmd := args[0]
+	if cmd == "search" {
+		cmd = "s"
+	}
+	x.record(cmd, event{Tokens: m.n / 4, Miss: m.miss, Cut: m.cut, Exact: m.exact}, start, err)
+	return err
+}
+
+func (x *Index) run(ctx context.Context, w *meter, args []string) error {
 	fl := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
 	n := fl.Int("n", 0, "maximum number of results")
@@ -153,18 +165,20 @@ func (x *Index) Run(ctx context.Context, w io.Writer, args []string) error {
 	return nil
 }
 
-func more(w io.Writer, shown, total int) {
+func more(w *meter, shown, total int) {
 	if total > shown {
+		w.cut = 1
 		fmt.Fprintf(w, "(%d of %d shown; use -n %d for more)\n", shown, total, min(total, shown*4))
 	}
 }
 
-func (x *Index) search(ctx context.Context, w io.Writer, q string, n int) error {
+func (x *Index) search(ctx context.Context, w *meter, q string, n int) error {
 	hits, err := x.Text(ctx, q)
 	if err != nil {
 		return err
 	}
 	if len(hits) == 0 {
+		w.miss = 1
 		fmt.Fprintln(w, "no match [text]"+x.Note(ctx))
 		return nil
 	}
@@ -191,12 +205,13 @@ func short(s string) string {
 
 var stopWords = strings.Fields("a an the of to for and or in on is it its by with from that this be as at when if are into where how what does do which")
 
-func (x *Index) find(ctx context.Context, w io.Writer, q string, n int) error {
+func (x *Index) find(ctx context.Context, w *meter, q string, n int) error {
 	ds, err := x.Find(ctx, q, n)
 	if err != nil {
 		return err
 	}
 	if len(ds) == 0 {
+		w.miss = 1
 		fmt.Fprintln(w, "no match"+x.Note(ctx))
 	}
 	for _, d := range ds {
@@ -243,7 +258,7 @@ func cut(ls []string, from, to int) string {
 
 const maxShow = 400
 
-func (x *Index) show(ctx context.Context, w io.Writer, name string, n int) error {
+func (x *Index) show(ctx context.Context, w *meter, name string, n int) error {
 	if ds, err := x.defs(ctx, "WHERE f.path=? ORDER BY d.line, d.end DESC", strings.TrimPrefix(name, "./")); err != nil {
 		return err
 	} else if len(ds) > 0 {
@@ -296,7 +311,8 @@ func outline(w io.Writer, ds []Def) error {
 	return nil
 }
 
-func (x *Index) missing(ctx context.Context, w io.Writer, name string) error {
+func (x *Index) missing(ctx context.Context, w *meter, name string) error {
+	w.miss = 1
 	fmt.Fprintf(w, "no definition of %s%s\n", name, x.Note(ctx))
 	_, base, ok := cutLast(name, ":")
 	if !ok {
@@ -408,7 +424,7 @@ func (x *Index) Uses(ctx context.Context, name string) (uses []Use, targets []De
 	return uses, targets, rows.Err()
 }
 
-func (x *Index) refs(ctx context.Context, w io.Writer, name string, n int) error {
+func (x *Index) refs(ctx context.Context, w *meter, name string, n int) error {
 	uses, targets, err := x.Uses(ctx, name)
 	if err != nil {
 		return err
@@ -426,6 +442,7 @@ func (x *Index) refs(ctx context.Context, w io.Writer, name string, n int) error
 		if err != nil {
 			return err
 		}
+		w.miss = 1
 		fmt.Fprintf(w, "no use in the syntax trees; %d lines with this word [text]%s\n", len(hits), x.Note(ctx))
 		for _, h := range hits[:min(n, len(hits))] {
 			fmt.Fprintf(w, "%s:%d %s\n", h.Path, h.Line, short(h.Text))
@@ -440,6 +457,7 @@ func (x *Index) refs(ctx context.Context, w io.Writer, name string, n int) error
 			exact++
 		}
 	}
+	w.exact = min(exact, 1)
 	label := "[syntax]"
 	if exact == len(uses) {
 		label = "[exact]"
@@ -475,7 +493,7 @@ func (x *Index) refs(ctx context.Context, w io.Writer, name string, n int) error
 	return nil
 }
 
-func (x *Index) calls(ctx context.Context, w io.Writer, name string, n int) error {
+func (x *Index) calls(ctx context.Context, w *meter, name string, n int) error {
 	ds, err := x.Lookup(ctx, name)
 	if err != nil {
 		return err
