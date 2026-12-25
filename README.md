@@ -25,7 +25,14 @@ There is no server to run, no C compiler, no Python, no cloud and no embeddings 
 
 ## Install
 
-macOS and Linux:
+With Homebrew, on macOS and Linux:
+
+```sh
+brew tap kkuzar/shrews https://github.com/kkuzar/Shrews
+brew install kkuzar/shrews/shrews
+```
+
+Without Homebrew, on macOS and Linux:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kkuzar/Shrews/main/install.sh | sh
@@ -45,7 +52,7 @@ Windows: get the zip from [Releases](https://github.com/kkuzar/Shrews/releases).
 
 ```sh
 cd your-repo
-shrews index                  # optional: the first question also makes the index
+shrews                        # make or update the index, then show it and its graph
 shrews find parse config file # I do not know the name
 shrews show Store.Open        # the source of one definition
 shrews refs Open              # who uses it, and in which function
@@ -53,6 +60,8 @@ shrews calls Open             # what it calls, and who calls it
 shrews s 'func.*Open lang:go' # text or regex search
 shrews graph                  # the relationship view in your browser
 ```
+
+`shrews` without a command needs a terminal. In a script, use `shrews index`. The screen has two pages: the state of the index, and the folders with their connections. Press `g` for the full graph in your browser, `r` to update and `q` to quit.
 
 A real answer:
 
@@ -67,7 +76,7 @@ internal/core/store.go
     164 db, err := openDB(filepath.Join(x.Root, dirName, "lock.db"), "busy_timeout(200)")
 ```
 
-The index is in `.shrews/`. That folder ignores itself in Git. Before each answer, Shrews reads the changed files again, so an answer is never older than your last save.
+The index is in `.shrews/`. That folder ignores itself in Git. On a terminal, `shrews` and `shrews index` also offer one time to add it to your `.gitignore`. Before each answer, Shrews reads the changed files again, so an answer is never older than your last save.
 
 ### How far to trust an answer
 
@@ -172,7 +181,7 @@ Index time: about 1 s for 1,500 files, 5 to 8 s for FFmpeg (10,279 files, 339 MB
 make build test lint    # also: race, cover, demo, snapshot
 ```
 
-A tag `v*` starts the release: tests, archives for macOS, Linux and Windows (amd64, arm64), and checksums.
+A tag `v*` starts the release: tests, archives for macOS, Linux and Windows (amd64, arm64), checksums, and a commit on `main` with the new `Formula/shrews.rb`. Do not edit that file by hand.
 
 ## Licence
 

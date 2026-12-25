@@ -70,6 +70,7 @@ footer{background:var(--em);color:var(--on)}
 <p lang="zh">Shrews 在代码仓库里查定义、引用、调用和文本。AI 编程 agent 用命令行或 MCP 提问，只读几百个 token，不用读整个文件。人可以看它的关系图。</p>
 <p lang="en">One Go program joins Zoekt, tree-sitter, SCIP and BM25. No server, no Python, no cloud, no embeddings model.</p>
 <p lang="zh">一个 Go 程序，把 Zoekt、tree-sitter、SCIP 和 BM25 合在一起。不要服务器，不要 Python，不上云，不要向量模型。</p>
+<div class="cmd"><code>brew tap kkuzar/shrews https://github.com/kkuzar/Shrews &amp;&amp; brew install kkuzar/shrews/shrews</code><button type="button" class="cp"><span lang="en">Copy</span><span lang="zh">复制</span></button></div>
 <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/kkuzar/Shrews/main/install.sh | sh</code><button type="button" class="cp"><span lang="en">Copy</span><span lang="zh">复制</span></button></div>
 <div class="cmd"><code>go install -tags gotreesitter_no_copyleft github.com/kkuzar/Shrews/cmd/shrews@latest</code><button type="button" class="cp"><span lang="en">Copy</span><span lang="zh">复制</span></button></div>
 <small lang="en">The script is for macOS and Linux. For Windows, get the zip from <a href="https://github.com/kkuzar/Shrews/releases">Releases</a>. MIT licence.</small>
@@ -108,7 +109,8 @@ footer{background:var(--em);color:var(--on)}
 <div>
 <p lang="en">The first question makes the index. After that, Shrews reads changed files again before each answer, so an answer is never older than your last save.</p>
 <p lang="zh">第一次提问会自动建索引。以后每次回答之前，Shrews 都会重读改过的文件，所以答案不会比你上次保存更旧。</p>
-<pre>shrews find changed files   <span lang="en"># I do not know the name</span><span lang="zh"># 不知道名字</span>
+<pre>shrews                      <span lang="en"># make or update the index, and show it</span><span lang="zh"># 建立或更新索引，并显示它</span>
+shrews find changed files   <span lang="en"># I do not know the name</span><span lang="zh"># 不知道名字</span>
 shrews show Index.Update    <span lang="en"># source of one definition</span><span lang="zh"># 一个定义的源码</span>
 shrews refs Close           <span lang="en"># who uses it, and where</span><span lang="zh"># 谁用了它，在哪里</span>
 shrews calls Index.Text     <span lang="en"># calls and callers</span><span lang="zh"># 它调用谁，谁调用它</span>

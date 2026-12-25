@@ -15,6 +15,16 @@ archives:
     format_overrides:
       - goos: windows
         formats: [zip]
+# This repository is also the Homebrew tap, so the release needs no second repository and no more secrets.
+# GoReleaser prefers casks, but macOS blocks a cask with a program that Apple did not sign.
+brews:
+  - repository: {owner: kkuzar, name: Shrews, branch: main}
+    directory: Formula
+    homepage: https://kkuzar.github.io/Shrews/
+    description: Small, exact answers about code, for AI coding agents and people
+    license: MIT
+    skip_upload: auto # not for a pre-release
+    test: system bin/"shrews", "version"
 checksum:
   name_template: checksums.txt
 changelog:
