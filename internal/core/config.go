@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path"
@@ -57,8 +59,8 @@ func (x *Index) readLocal() (Scope, error) {
 		MaxSize          string `yaml:"max-size"`
 	}
 	d := yaml.NewDecoder(bytes.NewReader(b))
-	d.KnownFields(true) // a wrong word must not be silent
-	if err := d.Decode(&c); err != nil {
+	d.KnownFields(true)                                             // a wrong word must not be silent
+	if err := d.Decode(&c); err != nil && !errors.Is(err, io.EOF) { // EOF: an empty file
 		return Scope{}, fmt.Errorf("%s: %w", LocalConfig, err)
 	}
 	s := Scope{Include: c.Include, Exclude: c.Exclude, MaxSize: maxFileSize}
@@ -81,7 +83,10 @@ func (x *Index) SetFolder(dir string, in bool) error {
 	if err := yaml.Unmarshal(b, &doc); err != nil {
 		return err
 	}
-	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+	if len(doc.Content) == 0 { // an empty file
+		doc = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode}}}
+	}
+	if doc.Content[0].Kind != yaml.MappingNode {
 		return fmt.Errorf("%s has no list `exclude`", LocalConfig)
 	}
 	var list *yaml.Node
@@ -107,7 +112,7 @@ func (x *Index) SetFolder(dir string, in bool) error {
 	if err != nil {
 		return err
 	}
-	if covers(rs, dir+"/x") == in { // the other lines do not give this result
+	if !in || covers(rs, dir+"/x") { // to leave a folder out needs its own line: the team file can include it
 		if in {
 			out = "!" + out
 		}

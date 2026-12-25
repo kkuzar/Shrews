@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/kkuzar/Shrews/internal/core"
 )
 
@@ -29,11 +31,41 @@ func (f folders) rows() []core.Folder {
 	return out
 }
 
-// key handles a key. It returns a note for the user.
-func (f *folders) key(x *core.Index, key string) string {
+// toggled is the result of a change. It comes as a message, because an update that runs can hold the index.
+type toggled struct {
+	folder core.Folder // before the change
+	all    []core.Folder
+	err    error
+}
+
+func toggle(x *core.Index, d core.Folder) tea.Cmd {
+	return func() tea.Msg {
+		if err := x.SetFolder(d.Path, d.Out); err != nil {
+			return toggled{err: err}
+		}
+		all, err := x.Folders()
+		return toggled{d, all, err}
+	}
+}
+
+// done shows the result of toggle. It returns a note for the user.
+func (f *folders) done(t toggled) string {
+	if t.err != nil {
+		return "error: " + t.err.Error()
+	}
+	f.all, f.changed = t.all, true
+	f.at = min(f.at, max(0, len(f.rows())-1))
+	if slices.ContainsFunc(t.all, func(d core.Folder) bool { return d.Path == t.folder.Path && d.Out == t.folder.Out }) {
+		return "no change: a folder above it, " + core.ConfigName + " or a flag decides"
+	}
+	return "press r to update the index"
+}
+
+// key handles a key.
+func (f *folders) key(x *core.Index, key string) tea.Cmd {
 	rows := f.rows()
 	if len(rows) == 0 {
-		return ""
+		return nil
 	}
 	f.at = min(f.at, len(rows)-1)
 	d := rows[f.at]
@@ -47,22 +79,9 @@ func (f *folders) key(x *core.Index, key string) string {
 	case "left", "h":
 		f.open[d.Path] = false
 	case "space":
-		if err := x.SetFolder(d.Path, d.Out); err != nil {
-			return "error: " + err.Error()
-		}
-		all, err := x.Folders()
-		if err != nil {
-			return "error: " + err.Error()
-		}
-		f.all, f.changed = all, true
-		if f.rows()[f.at].Out == d.Out {
-			return "no change: a folder above it, " + core.ConfigName + " or a flag decides"
-		}
+		return toggle(x, d)
 	}
-	if f.changed {
-		return "press r to update the index"
-	}
-	return ""
+	return nil
 }
 
 func (f folders) view(height int) string {

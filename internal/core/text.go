@@ -82,6 +82,9 @@ func (t *textBuild) abort() {
 func (x *Index) buildText(ctx context.Context, pr *progress, t *textBuild) error {
 	files, err := x.files(ctx, "ORDER BY path")
 	if err != nil {
+		if t != nil {
+			t.abort()
+		}
 		return err
 	}
 	if t == nil {

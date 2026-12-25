@@ -91,6 +91,11 @@ func TestSetFolder(t *testing.T) {
 		t.Errorf("%+v %v", fs, err)
 	}
 
+	for _, empty := range []string{"", "# only a comment\n"} {
+		write(t, x.Root, LocalConfig, empty)
+		update(t, x, true)
+		set("py", false, ".tools/a.go README.md blob.bin main.go store/store.go")
+	}
 	write(t, x.Root, LocalConfig, "max-size: 1MB\n")
 	set("py", false, ".tools/a.go README.md blob.bin main.go store/store.go")
 	for _, bad := range []string{"exclud: [a]\n", "max-size: big\n", "exclude: ['[']\n", "exclude: {\n"} {
@@ -114,5 +119,79 @@ func TestReadSource(t *testing.T) {
 		if err != nil || len(b) != c.want || !strings.HasPrefix(c.content, string(b)) {
 			t.Errorf("size %d of %d: %d bytes, %v", c.size, len(c.content), len(b), err)
 		}
+	}
+}
+
+// openEmpty has files but no index of them.
+func openEmpty(t *testing.T) *Index {
+	t.Helper()
+	root := empty(t).Root
+	for _, n := range []string{"a.go", "b/b.go"} {
+		write(t, root, n, "package main\n")
+	}
+	x, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = x.Close() })
+	return x
+}
+
+// An error in the first build leaves no half index and no folder of the text index.
+func TestFirstBuildCancel(t *testing.T) {
+	x := openEmpty(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	x.Live = func(s State) {
+		if strings.Contains(s.Phase, "parse") {
+			cancel()
+		}
+	}
+	if _, err := x.Update(ctx, true); err == nil {
+		t.Fatal("no error")
+	}
+	if left := listDir(x.path(dirName), "zoekt-*"); len(left) > 0 {
+		t.Errorf("left: %v", left)
+	}
+	x.Live = nil
+	update(t, x, true)
+	if got := indexed(t, x); got != "a.go b/b.go" {
+		t.Errorf("after a new build: %s", got)
+	}
+}
+
+// A name in an include list is stronger than the default rule for folders with a dot.
+func TestIncludeDotFolder(t *testing.T) {
+	x := openEmpty(t)
+	for _, n := range []string{".sb/a.go", "p/.sb/b.go", ".other/c.go", "p/.x/y/d.go"} {
+		write(t, x.Root, n, "package main\n")
+	}
+	for _, c := range []struct{ team, flag, want string }{
+		{"include .sb/\n", "", ".sb/a.go p/.sb/b.go"},
+		{"", ".sb", ".sb/a.go p/.sb/b.go"},
+		{"", "**/.sb", ".sb/a.go p/.sb/b.go"},
+		{"", "p/.x/y", "p/.x/y/d.go"},
+		{"", "p", ""},
+	} {
+		write(t, x.Root, ConfigName, c.team)
+		var s Scope
+		if c.flag != "" {
+			s.Include = []string{c.flag}
+		}
+		if err := x.SetScope(context.Background(), s); err != nil {
+			t.Fatal(err)
+		}
+		update(t, x, true)
+		if got := indexed(t, x); got != c.want {
+			t.Errorf("%+v: %s", c, got)
+		}
+	}
+	// The own choice of the user is stronger than the team file.
+	write(t, x.Root, ConfigName, "include .sb/\n")
+	if err := firstErr(x.SetScope(context.Background(), Scope{}), x.SetFolder(".sb", false)); err != nil {
+		t.Fatal(err)
+	}
+	update(t, x, true)
+	if got := indexed(t, x); got != "p/.sb/b.go" {
+		t.Errorf("own choice: %s", got)
 	}
 }

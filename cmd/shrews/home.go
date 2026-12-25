@@ -301,12 +301,14 @@ func (h home) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		h.dirs.at = min(h.dirs.at, max(0, len(h.dirs.rows())-1))
 		h.show()
 		return h, nil
+	case toggled:
+		h.note = h.dirs.done(msg)
+		return h, nil
 	case tea.KeyPressMsg:
 		if h.page == foldersPage && !h.busy {
 			switch k := msg.String(); k {
 			case "up", "down", "left", "right", "h", "j", "k", "l", "enter", "space":
-				h.note = h.dirs.key(h.x, k)
-				return h, nil
+				return h, h.dirs.key(h.x, k)
 			}
 		}
 		switch msg.String() {

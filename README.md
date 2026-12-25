@@ -101,7 +101,7 @@ internal/core/store.go
 
 The index is in `.shrews/`. That folder ignores itself in Git. On a terminal, `shrews` and `shrews index` also offer one time to add it to your `.gitignore`. Before each answer, Shrews reads the changed files again, so an answer is never older than your last save.
 
-`shrews clean` deletes the index, the graph data, the SCIP data and the local log of the repository. It does not touch your source code, and it stops if another process updates the index. The next question or `shrews index` makes a new index.
+`shrews clean` deletes the index, the graph data, the SCIP data and the local log of the repository. It keeps your settings in `.shrews/config.yaml`, it does not touch your source code, and it stops if another process updates the index. The next question or `shrews index` makes a new index.
 
 ### How far to trust an answer
 
@@ -140,6 +140,19 @@ shrews index -exclude third_party -exclude '*.pb.go'
 shrews index -all                     # all files again
 ```
 
+For you only, in `.shrews/config.yaml`. The first run writes this file, and Git does not see it:
+
+```yaml
+include: []        # only these folders; empty = all
+exclude:
+  - .*/            # folders that start with a dot
+  - "!.github/"    # but keep the workflows
+  - graphify-out/  # output of other code tools
+max-size: 2MB
+```
+
+The patterns have the format of `.gitignore`, and the last pattern that matches decides. `shrews index` names the folders that this file leaves out. `shrews index -only .vscode` puts such a folder in the index. The page Folders of `shrews tui` changes the file for you: space puts a folder in or leaves it out, then `r` updates the index.
+
 For the full team, in a `.shrewsrc` file in the root of the repository:
 
 ```
@@ -152,7 +165,7 @@ max-size 5MB
 
 Without `max-size`, the limit is 2 MB. `shrews status -skipped` lists the files that are larger.
 
-A file must pass the flags and `.shrewsrc`. While the index is partial, `shrews status` and each empty answer say so.
+A file must pass the flags, `.shrewsrc` and `.shrews/config.yaml`. While the index is partial, `shrews status` and each empty answer say so.
 
 ## Connect an agent
 

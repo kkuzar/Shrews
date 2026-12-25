@@ -46,15 +46,17 @@ index             make or update the index in .shrews/. It skips what .gitignore
                   -all            forget -only and -exclude. Without flags, the last choice stays.
                   A .shrewsrc file in the root does the same for the full team. Its lines are:
                   include src/ | exclude *.gen.go | max-size 5MB (default: 2MB)
+                  .shrews/config.yaml is for you only; it leaves out .*/ (not .github/) and graphify-out/
 scip [FILE...]    run the installed SCIP indexers, or import SCIP files, for [exact] answers
 status            show what the index holds, and the progress of an index that runs in another process
                   -skipped lists the files that are larger than max-size
-clean             delete .shrews/ of this repository: all indexes, the graph data, the SCIP data and the log
+clean             delete all indexes, the graph data, the SCIP data and the log; .shrews/config.yaml stays
 report            show speed and hit rates from the local log. The log has only numbers and is never sent.
                   -delete removes it; SHREWS_LOG=off stops it
 
 View and connect
-tui               open a screen that shows the progress of the index, then all its numbers and the graph
+tui               open a screen that shows the progress of the index, then all its numbers and the graph;
+                  its page Folders puts folders in the index or leaves them out
 graph [FOCUS]     open the relationship view. -level dir|file|symbol -depth N -limit N -addr HOST:PORT
                   -html FILE writes one page to share, -json writes the data, -no-open does not start a browser
 mcp               run an MCP server on stdin and stdout

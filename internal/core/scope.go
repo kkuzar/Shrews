@@ -242,12 +242,31 @@ func (x *Index) newLister(ctx context.Context) (*lister, error) {
 	if l.local, err = compile("", local.Exclude); err != nil {
 		return nil, fmt.Errorf("%s: %w", LocalConfig, err)
 	}
-	for _, p := range flags.Include { // -only .vscode is a clear wish for .vscode
-		for d := strings.Trim(path.Clean(p), "/"); d != "." && d != "/"; d = path.Dir(d) {
-			if match(l.local, d, true) {
-				l.local = append(l.local, rule{glob: d, plain: true, neg: true})
+	// A name in an include list is a clear wish: -only .vscode needs an exception to the rule .*/
+	wish := func(include []string) error {
+		for _, p := range include {
+			for d := strings.Trim(path.Clean(p), "/"); d != "." && d != ""; d = path.Dir(d) {
+				if match(l.local, d, true) {
+					rs, err := compile("", []string{"!" + d + "/"})
+					if err != nil {
+						return err
+					}
+					l.local = append(l.local, rs...)
+				}
 			}
 		}
+		return nil
+	}
+	if err := wish(slices.Concat(conf.Include, local.Include)); err != nil {
+		return nil, err
+	}
+	own, err := compile("", slices.DeleteFunc(slices.Clone(local.Exclude), func(s string) bool { return !strings.HasPrefix(strings.TrimPrefix(s, "!"), "/") }))
+	if err != nil {
+		return nil, err
+	}
+	l.local = append(l.local, own...) // the choices of SetFolder are stronger than the team file
+	if err := wish(flags.Include); err != nil {
+		return nil, err
 	}
 	for _, s := range []Scope{conf, flags, {Include: local.Include}} {
 		in, err := compile("", s.Include)

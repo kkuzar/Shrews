@@ -133,7 +133,7 @@ func TestHome(t *testing.T) {
 	send(tea.KeyPressMsg{Code: tea.KeyTab})
 	see("› ✓ ▸ a  1 files")
 	send(tea.KeyPressMsg{Code: tea.KeyDown})
-	send(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	send(send(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})())
 	see("› ✗ ▸ b")
 	see("press r to update the index")
 	send(send(tea.KeyPressMsg{Code: 'r', Text: "r"})())
