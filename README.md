@@ -186,6 +186,14 @@ max-size 5MB
 
 Without `max-size`, the limit is 2 MB. `shrews status -skipped` lists the files that are larger.
 
+| Key of `config.yaml` | Type | Without it |
+| --- | --- | --- |
+| `include` | list of patterns | all files |
+| `exclude` | list of patterns; `!` brings something back | nothing is left out |
+| `max-size` | a number of MB, such as `5MB` or `0.5` | 2MB |
+
+An unknown key is an error. `max-size` in `.shrewsrc` is stronger than in `config.yaml`. The [reference](https://kkuzar.github.io/Shrews/#reference) has all rules, the files in `.shrews/`, and the formats of `graph -json` and MCP.
+
 A file must pass the flags, `.shrewsrc` and `.shrews/config.yaml`. While the index is partial, `shrews status` and each empty answer say so.
 
 ## Connect an agent
@@ -221,7 +229,7 @@ Claude Sonnet 5.6 answered code questions with four sets of tools. All answers o
 
 The samples are small, so read Shrews and Zoekt + SCIP as equal. The Linux numbers of the other sets come from an earlier test. A mistake in our test script left 18 files of the Linux tasks without SCIP data in Shrews, so its cost there may be too high.
 
-Index time: about 1 s for 1,500 files, 5 to 8 s for FFmpeg (10,279 files, 339 MB index), 2.5 to 3.5 min for Linux (98,000 files, 5.7 GB index, up to 2.8 GB of memory; v0.1.0 needed 4.3 to 5.8 min). With v0.3, Unreal Engine on an external USB disk needs 4.2 to 5.6 min (228,022 files, 9.8 GB index, up to 3.5 GB of memory). There a question takes about 20 s, because Shrews first looks for changed files.
+Index time: 3.9 s for FFmpeg (10,279 files, 330 MB index, v0.3), 2.5 to 3.5 min for Linux (98,000 files, 5.7 GB index, up to 2.8 GB of memory, v0.2), and 4.2 to 5.6 min for Unreal Engine on an external USB disk (228,022 files, 9.8 GB index, up to 3.5 GB of memory, v0.3). For Unreal Engine there, a question takes about 20 s, because Shrews first looks for changed files.
 
 ## Limits
 
