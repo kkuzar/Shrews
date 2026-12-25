@@ -104,9 +104,13 @@ func (x *Index) buildText(ctx context.Context, pr *progress) error {
 	if _, err := tx.Exec("UPDATE file SET zok=0"); err != nil {
 		return err
 	}
-	for _, f := range files {
-		// A file that changed during the build stays live.
-		if st, err := os.Lstat(x.path(f.path)); added[f.id] && err == nil && st.Size() == f.size && st.ModTime().UnixNano() == f.mtime {
+	paths, same := make([]string, len(files)), make([]bool, len(files))
+	for i, f := range files {
+		paths[i] = f.path
+	}
+	x.stat(paths, func(i int, st stat) { same[i] = st.size == files[i].size && st.mtime == files[i].mtime })
+	for i, f := range files {
+		if added[f.id] && same[i] { // a file that changed during the build stays live
 			if _, err := tx.Exec("UPDATE file SET zok=1 WHERE id=?", f.id); err != nil {
 				return err
 			}

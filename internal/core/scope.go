@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -253,37 +254,82 @@ func (x *Index) TooLarge(ctx context.Context) (files []string, maxSize int64, er
 // MB prints a size in the unit of max-size.
 func MB(n int64) string { return fmt.Sprintf("%.4g MB", float64(n)/(1<<20)) }
 
-func (l *lister) add(ctx context.Context, rel string) {
-	if strings.HasPrefix(rel, dirName+"/") {
-		return
+// stat is the part of fs.FileInfo that the index needs.
+type stat struct {
+	mode        fs.FileMode // the type only
+	size, mtime int64
+}
+
+// stat calls each for all files that exist, from 8 goroutines. Files of one folder are together.
+func (x *Index) stat(files []string, each func(i int, st stat)) {
+	dirs := map[string][]int{}
+	for i, f := range files {
+		dirs[path.Dir(f)] = append(dirs[path.Dir(f)], i)
+	}
+	in := make(chan []int)
+	var wg sync.WaitGroup
+	for range min(8, len(files)) {
+		wg.Go(func() {
+			for part := range in {
+				var all map[string]stat
+				if len(part) > 1 {
+					all = statDir(x.path(path.Dir(files[part[0]])))
+				}
+				for _, i := range part {
+					st, ok := all[path.Base(files[i])]
+					if !ok {
+						info, err := os.Lstat(x.path(files[i]))
+						if err != nil {
+							continue // deleted, but still in the Git index
+						}
+						st = stat{info.Mode().Type(), info.Size(), info.ModTime().UnixNano()}
+					}
+					each(i, st)
+				}
+			}
+		})
+	}
+	for _, d := range dirs {
+		for part := range slices.Chunk(d, min(statPart, len(d))) {
+			in <- part
+		}
+	}
+	close(in)
+	wg.Wait()
+}
+
+// wants tells if the scope has the file.
+func (l *lister) wants(rel string) bool {
+	if strings.HasPrefix(rel, dirName+"/") || strings.HasPrefix(path.Base(rel), "._") { // macOS writes a ._ file next to each file on an exFAT disk
+		return false
 	}
 	for _, rs := range l.in {
 		if !covers(rs, rel) {
-			return
+			return false
 		}
 	}
 	for _, rs := range l.out {
 		if covers(rs, rel) {
-			return
+			return false
 		}
 	}
-	st, err := os.Lstat(l.x.path(rel))
-	if err != nil {
-		return // deleted, but still in the Git index
-	}
-	if st.IsDir() { // a submodule, or a repository inside this one
+	return true
+}
+
+func (l *lister) add(ctx context.Context, rel string, st stat) {
+	if st.mode.IsDir() { // a submodule, or a repository inside this one
 		l.do(func() { l.repo(ctx, rel) })
 	}
-	if !st.Mode().IsRegular() {
+	if !st.mode.IsRegular() {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if st.Size() > l.max {
-		l.tooLarge = append(l.tooLarge, fmt.Sprintf("%s (%s)", rel, MB(st.Size())))
+	if st.size > l.max {
+		l.tooLarge = append(l.tooLarge, fmt.Sprintf("%s (%s)", rel, MB(st.size)))
 		return
 	}
-	l.files[rel] = fileInfo{path: rel, size: st.Size(), mtime: st.ModTime().UnixNano()}
+	l.files[rel] = fileInfo{path: rel, size: st.size, mtime: st.mtime}
 }
 
 // repo lists one folder. In a Git repository, Git decides what is ignored.
@@ -299,15 +345,13 @@ func (l *lister) repo(ctx context.Context, dir string) {
 		l.walk(ctx, dir, nil)
 		return
 	}
-	for part := range slices.Chunk(strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), 512) {
-		l.do(func() {
-			for _, f := range part {
-				if f != "" && ctx.Err() == nil {
-					l.add(ctx, path.Join(dir, f))
-				}
-			}
-		})
+	var files []string
+	for f := range strings.SplitSeq(string(out), "\x00") {
+		if f = path.Join(dir, f); f != dir && l.wants(f) {
+			files = append(files, f)
+		}
 	}
+	l.x.stat(files, func(i int, st stat) { l.add(ctx, files[i], st) })
 }
 
 var skipDirs = map[string]bool{".git": true, ".hg": true, ".svn": true, dirName: true, "node_modules": true, ".venv": true, "__pycache__": true}
@@ -322,6 +366,7 @@ func (l *lister) walk(ctx context.Context, dir string, rules []rule) {
 		}
 		rules = append(slices.Clip(rules), more...)
 	}
+	var files []string
 	for _, e := range es {
 		rel := path.Join(dir, e.Name())
 		if ctx.Err() != nil || match(rules, rel, e.IsDir()) || e.IsDir() && skipDirs[e.Name()] {
@@ -329,8 +374,9 @@ func (l *lister) walk(ctx context.Context, dir string, rules []rule) {
 		}
 		if e.IsDir() {
 			l.do(func() { l.walk(ctx, rel, rules) })
-		} else {
-			l.add(ctx, rel)
+		} else if l.wants(rel) {
+			files = append(files, rel)
 		}
 	}
+	l.x.stat(files, func(i int, st stat) { l.add(ctx, files[i], st) })
 }

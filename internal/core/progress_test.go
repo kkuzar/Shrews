@@ -203,3 +203,41 @@ func TestLockOutlivesContext(t *testing.T) {
 		t.Errorf("after the end: %s", s)
 	}
 }
+
+// The fast way must give the same values as lstat, or each file looks changed.
+func TestStat(t *testing.T) {
+	x := empty(t)
+	for _, n := range []string{"a.txt", "é ü.go", "sub/b.txt", "sub/._b.txt", "sub/c.txt"} {
+		write(t, x.Root, n, n)
+	}
+	for i := range 3000 { // more than one buffer
+		write(t, x.Root, fmt.Sprintf("many/a_long_file_name_for_the_buffer_%d.txt", i), strings.Repeat("x", i%7))
+	}
+	if err := os.Symlink("a.txt", x.path("link")); err != nil {
+		t.Skip(err)
+	}
+	var files []string
+	for _, d := range []string{".", "sub", "many"} {
+		es, err := os.ReadDir(x.path(d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range es {
+			files = append(files, filepath.ToSlash(filepath.Join(d, e.Name())))
+		}
+	}
+	got := make([]stat, len(files))
+	x.stat(append(files, "gone"), func(i int, st stat) { got[i] = st })
+	for i, f := range files {
+		in, err := os.Lstat(x.path(f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g := got[i]; g.mtime != in.ModTime().UnixNano() || g.mode.IsDir() != in.IsDir() || g.mode.IsRegular() != in.Mode().IsRegular() || g.mode.IsRegular() && g.size != in.Size() {
+			t.Errorf("%s: %+v, want %v", f, g, in)
+		}
+	}
+	if (&lister{}).wants("sub/._b.txt") {
+		t.Error("the index wants a ._ file")
+	}
+}
