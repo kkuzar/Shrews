@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"io/fs"
 	"maps"
 	"net/url"
@@ -20,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sourcegraph/zoekt/index"
 	"modernc.org/sqlite" // pure Go SQLite driver
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -78,6 +80,7 @@ type Index struct {
 	db      *sql.DB
 	mu      sync.Mutex
 	g       *graph
+	folders map[string]int // see lister
 }
 
 // FindRoot goes up from dir to the closest folder with an index or a Git repository.
@@ -113,7 +116,12 @@ func Open(root string) (*Index, error) {
 	}
 	x := &Index{Root: root, Log: func(string, ...any) {}}
 	var err error
-	if x.db, err = openDB(filepath.Join(dir, "index.db"), "busy_timeout(60000)", "journal_mode(WAL)", "synchronous(OFF)", "cache_size(-65536)"); err != nil {
+	if local := filepath.Join(root, LocalConfig); !fileExists(local) {
+		if err := os.WriteFile(local, []byte(defaultConfig), 0o644); err != nil {
+			return nil, err
+		}
+	}
+	if x.db, err = openDB(filepath.Join(dir, "index.db"), "busy_timeout(60000)", "page_size(32768)", "journal_mode(WAL)", "synchronous(OFF)", "cache_size(-65536)"); err != nil {
 		return nil, err
 	}
 	if err := x.migrate(); err != nil {
@@ -196,9 +204,18 @@ func (x *Index) lock(ctx context.Context, wait bool) (unlock func(), err error) 
 }
 
 // Clean deletes the index folder of root: all indexes, the SCIP data and the log. It tells if there was one.
+// The settings of the user stay.
 func Clean(root string) (bool, error) {
 	dir := filepath.Join(root, dirName)
-	if !fileExists(dir) {
+	content := func() (names []string) {
+		for _, p := range listDir(dir, "*") {
+			if n := filepath.Base(p); n != ".gitignore" && n != "no-gitignore" && n != filepath.Base(LocalConfig) {
+				names = append(names, p)
+			}
+		}
+		return names
+	}
+	if len(content()) == 0 {
 		return false, nil
 	}
 	unlock, err := (&Index{Root: root}).lock(context.Background(), false)
@@ -209,7 +226,11 @@ func Clean(root string) (bool, error) {
 	if err == nil { // a damaged lock file must not stop the deletion
 		unlock() // Windows does not delete open files
 	}
-	return true, os.RemoveAll(dir)
+	err = nil
+	for _, p := range content() {
+		err = firstErr(err, os.RemoveAll(p))
+	}
+	return true, err
 }
 
 // Close closes the index.
@@ -237,17 +258,52 @@ type parsed struct {
 	text  [][3]string // name, path and body words of each definition
 	lines []string    // line list of each reference
 	err   error
+	doc   *index.Document
+}
+
+const binaryPart = 8000 // a file with a 0 in this part is binary, as in Git
+
+// readSource reads a file, but only the first part of a binary file. size can be old.
+func readSource(name string, size int64) ([]byte, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b := make([]byte, size+1) // one more, to see the end
+	n, err := io.ReadFull(f, b[:min(len(b), binaryPart)])
+	if err == nil && isBinary(b[:n]) {
+		return b[:n], nil
+	}
+	if err == nil {
+		var m int
+		m, err = io.ReadFull(f, b[n:])
+		n += m
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return b[:n], nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rest, err := io.ReadAll(f) // the file is larger now
+	return append(b, rest...), err
 }
 
 // read parses a file and prepares its rows, so that the one writer has little to do.
-func (x *Index) read(f fileInfo) *parsed {
+// With keep = true, it also prepares the document for the text index.
+func (x *Index) read(f fileInfo, keep bool) *parsed {
 	p := &parsed{fileInfo: f}
-	src, err := os.ReadFile(x.path(f.path))
+	src, err := readSource(x.path(f.path), f.size)
 	if err != nil {
 		p.err = fmt.Errorf(readError+"%w", err)
 		return p
 	}
 	p.hash = hash(src)
+	if keep {
+		p.doc = &index.Document{Name: f.path, Content: src}
+		index.DetermineLanguageIfUnknown(p.doc) // a slow step of index.Builder.Add
+	}
 	if len(src) == 0 || isBinary(src) {
 		return p
 	}
@@ -285,6 +341,7 @@ func (x *Index) read(f fileInfo) *parsed {
 type Stats struct {
 	Files, Updated, Removed, Failed, TooLarge int
 	MaxSize                                   int64
+	Ignored                                   string // folders and files that LocalConfig leaves out
 }
 
 // Skipped tells how many files are too large, or "".
@@ -330,7 +387,7 @@ func (x *Index) diff(ctx context.Context, full bool) (c change, l *lister, err e
 			}
 		}
 		if ok && !same && msg == "" && now.size == f.size {
-			if src, err := os.ReadFile(x.path(f.path)); err == nil && hash(src) == f.hash {
+			if src, err := readSource(x.path(f.path), now.size); err == nil && hash(src) == f.hash {
 				same = true // keep the data, above all the SCIP data
 				c.same = append(c.same, fileInfo{id: f.id, mtime: now.mtime})
 			}
@@ -395,12 +452,25 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 		}
 	}
 	e.List = time.Since(start).Milliseconds()
-	st = Stats{Files: len(l.files), Updated: len(c.todo), Removed: len(c.gone), TooLarge: len(l.tooLarge), MaxSize: l.max}
+	st = Stats{Files: len(l.files), Updated: len(c.todo), Removed: len(c.gone), TooLarge: len(l.tooLarge), MaxSize: l.max, Ignored: ignoredText(l.ignored)}
+	x.folders = l.folders
+	if full && st.Ignored != "" {
+		x.Log("not in the index, because of %s: %s", LocalConfig, st.Ignored)
+	}
+	var tb *textBuild
 	if len(c.todo)+len(c.gone) > 0 {
 		if len(c.todo) > maxOverlay {
 			x.Log("indexing %d files in %s", len(c.todo), x.Root)
 		}
-		if st.Failed, err = x.apply(ctx, pr, c.todo, c.gone); err != nil {
+		if c.text && len(c.todo) == len(l.files) { // a first build: read each file one time for both indexes
+			if tb, err = x.newText(); err != nil {
+				return st, err
+			}
+		}
+		if st.Failed, err = x.apply(ctx, pr, tb, c.todo, c.gone); err != nil {
+			if tb != nil {
+				tb.abort()
+			}
 			return st, err
 		}
 		x.g = nil
@@ -408,7 +478,7 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 	}
 	if c.text {
 		t := time.Now()
-		err = x.buildText(ctx, pr)
+		err = x.buildText(ctx, pr, tb)
 		e.Text = time.Since(t).Milliseconds()
 	}
 	return st, err
@@ -422,37 +492,51 @@ func hash(b []byte) int64 {
 
 const readError = "read: "
 
-// apply parses files in parallel and writes them in one transaction.
-func (x *Index) apply(ctx context.Context, pr *progress, todo map[string]fileInfo, gone []int64) (failed int, err error) {
+// apply parses files in parallel and writes them in one transaction, in the order of their paths.
+// With tb, it also gives them to the text index.
+func (x *Index) apply(ctx context.Context, pr *progress, tb *textBuild, todo map[string]fileInfo, gone []int64) (failed int, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	pr.begin(phaseParse, len(todo))
-	in, out := make(chan fileInfo), make(chan *parsed, 256)
+	type job struct {
+		fileInfo
+		out chan *parsed // with space for one result, so a worker never waits
+	}
+	in, order := make(chan job), make(chan job, 256)
 	go func() {
 		defer close(in)
-		for _, f := range todo {
-			select {
-			case in <- f:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	var wg sync.WaitGroup
-	for range runtime.GOMAXPROCS(0) {
-		wg.Go(func() {
-			for f := range in {
-				p := x.read(f)
+		defer close(order)
+		for _, name := range sortedKeys(todo) { // neighbours on the disk are faster to read
+			j := job{todo[name], make(chan *parsed, 1)}
+			for _, c := range []chan job{order, in} {
 				select {
-				case out <- p:
-					pr.done.Add(1)
+				case c <- j:
 				case <-ctx.Done():
 					return
 				}
 			}
-		})
+		}
+	}()
+	for range runtime.GOMAXPROCS(0) {
+		go func() {
+			for j := range in {
+				j.out <- x.read(j.fileInfo, tb != nil)
+				pr.done.Add(1)
+			}
+		}()
 	}
-	go func() { wg.Wait(); close(out) }()
+	docs, textDone := make(chan index.Document, 64), make(chan error, 1)
+	go func() {
+		var err error
+		for d := range docs {
+			if err == nil {
+				err = tb.add(d)
+			}
+		}
+		textDone <- err
+	}()
+	endText := sync.OnceValue(func() error { close(docs); return <-textDone })
+	defer endText() //nolint:errcheck // the good path looks at the error
 
 	tx, err := x.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -483,7 +567,16 @@ func (x *Index) apply(ctx context.Context, pr *progress, todo map[string]fileInf
 			return 0, err
 		}
 	}
-	for p := range out {
+	for j := range order {
+		var p *parsed
+		select {
+		case p = <-j.out:
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+		if p.doc != nil {
+			docs <- *p.doc
+		}
 		if errors.Is(p.err, fs.ErrNotExist) {
 			continue // deleted after we listed it
 		}
@@ -496,6 +589,9 @@ func (x *Index) apply(ctx context.Context, pr *progress, todo map[string]fileInf
 		}
 	}
 	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if err := endText(); err != nil {
 		return 0, err
 	}
 	pr.begin(phaseSave, 0)
@@ -639,7 +735,7 @@ func firstText(src []byte) string {
 	return ""
 }
 
-func isBinary(b []byte) bool { return bytes.IndexByte(b[:min(len(b), 8000)], 0) >= 0 }
+func isBinary(b []byte) bool { return bytes.IndexByte(b[:min(len(b), binaryPart)], 0) >= 0 }
 
 var wordRE = regexp.MustCompile(`\p{Lu}+[\p{Ll}\d]*|[\p{Ll}\d]+|\p{Lo}+`)
 
@@ -684,6 +780,11 @@ func (x *Index) Status(ctx context.Context) (string, error) {
 	}
 	s := fmt.Sprintf("root %s\nfiles %d, definitions %d, reference groups %d\nSCIP: %d files, %d symbols\nchanged since the text index: %d files (searched live)\nparse failures: %d files (text search only)\nindex size %.1f MB (text index %.1f MB)\n",
 		x.Root, files, defs, refs, exact, syms, live, bad, float64(size)/1e6, float64(text)/1e6)
+	local, err := x.readLocal()
+	if err != nil {
+		return "", err
+	}
+	s += fmt.Sprintf("left out by %s: %s\n", LocalConfig, strings.Join(local.Exclude, " "))
 	for from, sc := range map[string]Scope{ConfigName: conf, "shrews index": flags} {
 		if sc.String() != "" {
 			s += fmt.Sprintf("partial index (%s): %s\n", from, sc)

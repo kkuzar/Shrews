@@ -208,17 +208,17 @@ func TestClean(t *testing.T) {
 		if err := run(context.Background(), []string{"-C", dir, c.args}, nil, &out, io.Discard); err != nil || !strings.Contains(out.String(), c.want) {
 			t.Errorf("%s: %v, no %q in %s", c.args, err, c.want, &out)
 		}
-		if c.args != "index" && exists(dir, ".shrews") {
-			t.Errorf("%s: the folder is there", c.args)
+		if c.args != "index" && exists(dir, ".shrews/index.db") {
+			t.Errorf("%s: the index is there", c.args)
 		}
 	}
-	if err := run(context.Background(), []string{"-C", dir, "clean", "src"}, nil, io.Discard, io.Discard); err == nil || !exists(dir, ".shrews") {
+	if err := run(context.Background(), []string{"-C", dir, "clean", "src"}, nil, io.Discard, io.Discard); err == nil || !exists(dir, ".shrews/index.db") {
 		t.Errorf("clean with an argument: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, ".shrews", "lock.db"), []byte("damaged"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(context.Background(), []string{"-C", dir, "clean"}, nil, io.Discard, io.Discard); err != nil || exists(dir, ".shrews") || !exists(dir, "a.go") {
+	if err := run(context.Background(), []string{"-C", dir, "clean"}, nil, io.Discard, io.Discard); err != nil || exists(dir, ".shrews/index.db") || !exists(dir, ".shrews/config.yaml") || !exists(dir, "a.go") {
 		t.Errorf("damaged lock file: %v", err)
 	}
 }

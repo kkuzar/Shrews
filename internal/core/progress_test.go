@@ -154,14 +154,14 @@ func TestCountReachesTotal(t *testing.T) {
 			counts[a[0].(string)] = p.done.Load()
 		}
 	}
-	failed, err := x.apply(ctx, p, l.files, nil)
+	failed, err := x.apply(ctx, p, nil, l.files, nil)
 	if err != nil || failed != 1 {
 		t.Errorf("%d failed, want 1; %v", failed, err)
 	}
 	if err := os.Remove(x.path("main.go")); err != nil { // the text phase cannot read it
 		t.Fatal(err)
 	}
-	if err := x.buildText(ctx, p); err != nil {
+	if err := x.buildText(ctx, p, nil); err != nil {
 		t.Fatal(err)
 	}
 	if n := int64(len(repo)); counts["[2/5] parse"] != n+3 || counts["[4/5] text"] != n+2 {

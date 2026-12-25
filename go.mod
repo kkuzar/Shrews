@@ -14,6 +14,7 @@ require (
 	github.com/odvcencio/gotreesitter v0.59.0
 	github.com/scip-code/scip/bindings/go/scip v0.10.0
 	github.com/sourcegraph/zoekt v0.0.0-20261221125438-5405482efa87
+	go.yaml.in/yaml/v3 v3.0.5
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
 )
