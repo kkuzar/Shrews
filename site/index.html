@@ -53,10 +53,11 @@ kbd{font:600 .85em ui-monospace,Menlo,monospace;border:1px solid currentColor;bo
 .tui{container-type:inline-size}.tui>div{min-height:44px}.tui>div kbd{margin-left:auto;color:#12c584}.tui>div button{margin-left:0}.tui>div kbd[hidden]+button{margin-left:auto}
 .tui pre{height:auto;overflow-x:auto;white-space:pre;overflow-wrap:normal;font-size:clamp(9px,calc((100cqw - 34px)/50.8),14px);line-height:1.5;min-height:calc(19*1.5em + 28px)}.tui pre .b{font-weight:700;color:#12c584}.tui pre .f{opacity:.6}.tui pre .v{background:#eafff5;color:#04140d}
 iframe{display:block;width:100%;height:min(560px,75vh);border:1px solid var(--rule);border-radius:8px;background:var(--bg)}
+.pink{--rule:light-dark(#dba9b6,#7a3a4c)}#reference .two{margin-top:26px}#reference h3{margin-top:36px;font-size:21px}#reference .two h3{margin-top:0}#reference .name code{white-space:nowrap}
 details summary{cursor:pointer;font-weight:600;padding:12px 0}
 footer{background:var(--em);color:var(--on)}
 @media(max-width:860px){.hero,.two,.tut{grid-template-columns:minmax(0,1fr)}.key{grid-template-columns:repeat(2,minmax(0,1fr))}.hero svg{min-height:0;aspect-ratio:860/650}}
-@media(max-width:600px){table{font-size:13px}th,td{padding-right:8px}.scroll .name{position:sticky;left:0;background:var(--bg)}.bar{grid-template-columns:7.2em minmax(0,1fr);font-size:13.5px}header a{font-size:15px}}
+@media(max-width:600px){table{font-size:13px}th,td{padding-right:8px}.scroll .name{position:sticky;left:0;background:var(--bg)}.pink .scroll .name{background:var(--pink)}.bar{grid-template-columns:7.2em minmax(0,1fr);font-size:13.5px}header a{font-size:15px}}
 </style>
 <script>
 {let l;try{l=localStorage.shrewsLang}catch{}const r=document.documentElement;r.dataset.l=l||(/^zh/i.test(navigator.language)?'zh':'en');r.lang=r.dataset.l}
@@ -69,6 +70,7 @@ footer{background:var(--em);color:var(--on)}
 <a href="#results"><span lang="en">Results</span><span lang="zh">评测</span></a>
 <a href="#use"><span lang="en">Use</span><span lang="zh">用法</span></a>
 <a href="#tutorials"><span lang="en">Tutorials</span><span lang="zh">教程</span></a>
+<a href="#reference"><span lang="en">Reference</span><span lang="zh">参考</span></a>
 <a href="#limits"><span lang="en">Limits</span><span lang="zh">限制</span></a>
 <a href="https://github.com/kkuzar/Shrews">GitHub</a>
 <div class="sw" role="group" aria-label="Language / 语言"><button id="en" type="button">EN</button><button id="zh" type="button">中文</button></div>
@@ -108,8 +110,20 @@ footer{background:var(--em);color:var(--on)}
 <div class="scroll"><table><thead><tr><th class="name"><span lang="en">Tool</span><span lang="zh">工具</span></th><th class="n"><span lang="en">Definition</span><span lang="zh">定义</span></th><th class="n"><span lang="en">Callers</span><span lang="zh">调用者</span></th><th class="n"><span lang="en">Plain words</span><span lang="zh">描述找代码</span></th><th class="n"><span lang="en">Tokens, plain words</span><span lang="zh">token（描述）</span></th></tr></thead><tbody><tr class=me><td class="name">Shrews</td><td class="n">100% (100%)</td><td class="n">98% (97%)</td><td class="n">12/24 (8/20)</td><td class="n">205 (213)</td></tr><tr><td class="name">Zoekt + SCIP</td><td class="n">100% (100%)</td><td class="n">100% (100%)</td><td class="n">1/24 (3/20)</td><td class="n">101 (174)</td></tr><tr><td class="name">semble</td><td class="n">74% (48%)</td><td class="n">–</td><td class="n">15/24 (15/20)</td><td class="n">661 (665)</td></tr><tr><td class="name">codegraph</td><td class="n">98% (80%)</td><td class="n">98% (87%)</td><td class="n">12/24 (8/20)</td><td class="n">5,557 (5,880)</td></tr><tr><td class="name">graphify</td><td class="n">91% (60%)</td><td class="n">92% (68%)</td><td class="n">4/24 (11/20)</td><td class="n">1,383</td></tr><tr><td class="name">ripgrep</td><td class="n">100% (80%)</td><td class="n">100% (100%)</td><td class="n">–</td><td class="n">–</td></tr></tbody></table></div>
 <p lang="en" class="note" style="margin-top:12px">The caller truth comes from a text scan, so it counts a call to a different function with the same name. Most of the callers that Shrews misses here are of this kind.</p><p lang="zh" class="note" style="margin-top:12px">调用者的标准答案来自文本扫描，所以会把同名的别的函数也算进去。Shrews 漏掉的，大多是这一种。</p>
 <h3 style="margin-top:40px"><span lang="en">Time and disk space to make the index</span><span lang="zh">建索引的时间和磁盘</span></h3>
-<div class="scroll"><table><thead><tr><th class="name"><span lang="en">Repository</span><span lang="zh">仓库</span></th><th class="n">Shrews</th><th class="n">Zoekt</th><th class="n">semble</th><th class="n">codegraph</th><th class="n">graphify</th><th class="n"><span lang="en">SCIP indexer</span><span lang="zh">SCIP 索引器</span></th></tr></thead><tbody><tr><td class="name">Python (1,504)</td><td class="n">1 s · 23 MB</td><td class="n">2.2 s · 17 MB</td><td class="n">1.5 s · 18 MB</td><td class="n">2.4 s · 22 MB</td><td class="n">2.8 s · 17 MB</td><td class="n">44 s</td></tr><tr><td class="name">egui (742)</td><td class="n">0.6 s · 21 MB</td><td class="n">0.2 s · 13 MB</td><td class="n">1.1 s · 19 MB</td><td class="n">2.6 s · 34 MB</td><td class="n">2.0 s · 17 MB</td><td class="n">42 s</td></tr><tr><td class="name">FFmpeg (10,279)</td><td class="n">5–8 s · 339 MB</td><td class="n">9.7 s · 221 MB</td><td class="n">7.7 s · 340 MB</td><td class="n">21 s · 241 MB</td><td class="n">23 s · 112 MB†</td><td class="n">24 s</td></tr><tr><td class="name">Linux (98,000)</td><td class="n">2.5–3.5 min · 5.7 GB¶</td><td class="n">7.8 min · 4.0 GB‡</td><td class="n">2.5 min · 5.0 GB</td><td class="n">7.1 min · 1.0 GB§</td><td class="n">2 min · 0.6 GB§</td><td class="n"><span lang="en">in ‡</span><span lang="zh">含在 ‡</span></td></tr><tr><td class="name">Unreal Engine (228,022)</td><td class="n">4.2–5.6 min · 9.8 GB◊</td><td class="n">–</td><td class="n">–</td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr></tbody></table></div>
-<p lang="en" class="note" style="margin-top:12px">Shrews and Zoekt need a SCIP indexer only for exact references. † graphify stopped with a recursion error; we raised the limit of Python and ran it again. ‡ Zoekt and SCIP together. § Only the core folders of Linux. ¶ With up to 2.8 GB of memory. v0.1.0 needed 4.3 to 5.8 min. ◊ v0.3 on an external USB disk, with up to 3.5 GB of memory; v0.2 needed 19.5 min, but it also indexed 294,000 files that v0.3 leaves out. We did not test the other tools there. The other rows are from v0.2.</p><p lang="zh" class="note" style="margin-top:12px">Shrews 和 Zoekt 只有在需要精确引用时才要 SCIP 索引器。† graphify 因递归太深而报错，我们调高 Python 的限制后重跑。‡ Zoekt 加 SCIP 合计。§ 只有 Linux 的核心文件夹。¶ 内存最多用 2.8 GB。v0.1.0 要 4.3 到 5.8 分钟。◊ v0.3，外置 USB 磁盘，内存最多 3.5 GB；v0.2 要 19.5 分钟，但它多索引了 v0.3 会跳过的 294,000 个文件。那里没有测其他工具。其他行是 v0.2 的结果。</p>
+<div class="scroll"><table><thead><tr><th class="name"><span lang="en">Repository</span><span lang="zh">仓库</span></th><th class="n">Shrews</th><th class="n">Zoekt</th><th class="n">semble</th><th class="n">codegraph</th><th class="n">graphify</th><th class="n"><span lang="en">SCIP indexer</span><span lang="zh">SCIP 索引器</span></th></tr></thead><tbody><tr><td class="name">FFmpeg (10,279)</td><td class="n">3.9 s · 330 MB</td><td class="n">9.7 s · 221 MB</td><td class="n">7.7 s · 340 MB</td><td class="n">21 s · 241 MB</td><td class="n">23 s · 112 MB</td><td class="n">24 s</td></tr><tr><td class="name">Linux (98,000)</td><td class="n">2.5–3.5 min · 5.7 GB</td><td class="n">7.8 min · 4.0 GB</td><td class="n">2.5 min · 5.0 GB</td><td class="n">7.1 min · 1.0 GB</td><td class="n">2 min · 0.6 GB</td><td class="n"><span lang="en">in Zoekt</span><span lang="zh">含在 Zoekt 里</span></td></tr><tr><td class="name">Unreal Engine (228,022)</td><td class="n">4.2–5.6 min · 9.8 GB</td><td class="n">–</td><td class="n">–</td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr></tbody></table></div>
+<ul lang="en" class="note" style="margin-top:14px">
+<li><b>Shrews:</b> FFmpeg and Unreal Engine are with v0.3, Linux is with v0.2. Shrews used up to 1 GB of memory for FFmpeg, 2.8 GB for Linux and 3.5 GB for Unreal Engine.</li>
+<li><b>Unreal Engine:</b> it was on an external USB disk, which is slower. We did not test the other tools there.</li>
+<li><b>Linux:</b> the time of Zoekt includes its SCIP indexer. codegraph and graphify had only the core folders of Linux.</li>
+<li><b>FFmpeg:</b> graphify stopped with a recursion error, so we raised the limit of Python and ran it again.</li>
+<li><b>SCIP indexer:</b> Shrews and Zoekt need it only for exact references.</li>
+</ul><ul lang="zh" class="note" style="margin-top:14px">
+<li><b>Shrews：</b>FFmpeg 和 Unreal Engine 用 v0.3 测，Linux 用 v0.2 测。Shrews 的内存最多：FFmpeg 1 GB，Linux 2.8 GB，Unreal Engine 3.5 GB。</li>
+<li><b>Unreal Engine：</b>放在外置 USB 磁盘上，所以更慢。那里没有测其他工具。</li>
+<li><b>Linux：</b>Zoekt 的时间包括它的 SCIP 索引器。codegraph 和 graphify 只测了 Linux 的核心文件夹。</li>
+<li><b>FFmpeg：</b>graphify 因递归太深而报错，我们调高 Python 的限制后重跑。</li>
+<li><b>SCIP 索引器：</b>Shrews 和 Zoekt 只有在需要精确引用时才要它。</li>
+</ul>
 <details><summary><span lang="en">How we measured</span><span lang="zh">怎么测的</span></summary>
 <p lang="en">Mac Studio, 14 cores, December 2026. FFmpeg 1356714d11, egui 82aaef353, Python 791deb40. The agent was Claude Code with Sonnet 5.6 at medium effort. Each arm had its own copy of the source, the same tasks and a short guide to its tools; ripgrep stayed available to all. On the new repositories the four arms took turns, so they saw the same load. Shrews and Zoekt used the same SCIP files. The true answers come from ctags and the source text, not from a tested index. The samples are small: a difference under 10% means nothing.</p><p lang="zh">Mac Studio，14 核，2026 年 12 月。FFmpeg 1356714d11，egui 82aaef353，Python 791deb40。agent 是 Claude Code + Sonnet 5.6，中等 effort。每套工具有自己的源码副本、相同的题目和一份简短的工具说明；ripgrep 大家都能用。新仓库上四套轮流跑，所以负载相同。Shrews 和 Zoekt 用同样的 SCIP 文件。标准答案来自 ctags 和源码文本，不来自被测的索引。样本很小：10% 以内的差别没有意义。</p>
 </details>
@@ -285,7 +299,72 @@ shrews graph -json &gt; graph.json</pre></div>
 </div>
 </section>
 
-<section class="band pink" id="limits">
+<section class="band pink" id="reference">
+<div>
+<h2><span lang="en">Reference: settings and formats</span><span lang="zh">参考：配置和格式</span></h2>
+<p lang="en">You do not need any setting to start. When you want a different index, change one of these files.</p><p lang="zh">开始使用不需要任何配置。想改变索引的内容，就改下面的文件。</p>
+<div class="two">
+<div>
+<h3><span lang="en">.shrews/config.yaml: your settings</span><span lang="zh">.shrews/config.yaml：你自己的配置</span></h3>
+<p lang="en">The first run writes it with the default values. Git does not see it. There are three keys, and all are optional. A key that Shrews does not know is an error, so a typing mistake is never silent.</p><p lang="zh">第一次运行会写好它，里面是默认值，Git 看不到。只有三个字段，都可以省略。不认识的字段会报错，所以写错字一定会被发现。</p>
+</div>
+<pre>include: []        # only these; empty = all files
+exclude:
+  - .*/            # folders that start with a dot
+  - "!.github/"    # but keep this one
+  - graphify-out/
+  - repomix-output.*
+  - index.scip
+  - cscope.out
+  - cscope.*.out
+  - GTAGS
+  - GRTAGS
+  - GPATH
+  - TAGS
+max-size: 2MB</pre>
+</div>
+<div class="scroll"><table><thead><tr><th class="name"><span lang="en">Key</span><span lang="zh">字段</span></th><th><span lang="en">Type</span><span lang="zh">类型</span></th><th><span lang="en">Without it</span><span lang="zh">省略时</span></th><th><span lang="en">Meaning</span><span lang="zh">含义</span></th></tr></thead><tbody><tr><td class="name"><code>include</code></td><td><span lang="en">list of patterns</span><span lang="zh">模式的列表</span></td><td><span lang="en">all files</span><span lang="zh">所有文件</span></td><td><span lang="en">Only these files and folders are in the index.</span><span lang="zh">只索引这些文件和文件夹。</span></td></tr><tr><td class="name"><code>exclude</code></td><td><span lang="en">list of patterns</span><span lang="zh">模式的列表</span></td><td><span lang="en">nothing is left out</span><span lang="zh">什么都不排除</span></td><td><span lang="en">These are not in the index. A pattern with <code>!</code> brings something back.</span><span lang="zh">这些不索引。<code>!</code> 开头的模式把内容加回来。</span></td></tr><tr><td class="name"><code>max-size</code></td><td><span lang="en">a number, with or without <code>MB</code></span><span lang="zh">数字，可以带 <code>MB</code></span></td><td>2MB</td><td><span lang="en">Larger files are not in the index. <code>5MB</code>, <code>5</code> and <code>0.5MB</code> are correct; <code>2GB</code> is an error.</span><span lang="zh">更大的文件不索引。<code>5MB</code>、<code>5</code>、<code>0.5MB</code> 都对；<code>2GB</code> 会报错。</span></td></tr></tbody></table></div>
+<p style="margin-top:14px" lang="en">Without the file, the default above is valid. If you delete only the list <code>exclude</code>, dot folders are in the index too.</p><p style="margin-top:14px" lang="zh">没有这个文件时，用上面的默认值。如果只删掉 <code>exclude</code>，点开头的文件夹也会被索引。</p><h3><span lang="en">Patterns</span><span lang="zh">模式怎么写</span></h3>
+<p lang="en">They have the format of <code>.gitignore</code>. The last pattern in the list that matches decides.</p><p lang="zh">格式和 <code>.gitignore</code> 一样。列表里最后一个匹配的模式算数。</p><div class="scroll"><table><thead><tr><th class="name"><span lang="en">Pattern</span><span lang="zh">模式</span></th><th><span lang="en">It matches</span><span lang="zh">匹配什么</span></th></tr></thead><tbody><tr><td class="name"><code>docs/</code></td><td><span lang="en">each folder with the name <code>docs</code>, at every level</span><span lang="zh">任何一层名叫 <code>docs</code> 的文件夹</span></td></tr><tr><td class="name"><code>/docs/</code></td><td><span lang="en">only the folder <code>docs</code> in the root</span><span lang="zh">只有根目录下的 <code>docs</code></span></td></tr><tr><td class="name"><code>*.gen.go</code></td><td><span lang="en">these files in all folders</span><span lang="zh">所有文件夹里的这类文件</span></td></tr><tr><td class="name"><code>src/*.go</code></td><td><span lang="en">files directly in <code>src</code></span><span lang="zh">直接在 <code>src</code> 里的文件</span></td></tr><tr><td class="name"><code>src/**/*.go</code></td><td><span lang="en">files in <code>src</code> and all folders below it</span><span lang="zh"><code>src</code> 和它下面所有文件夹里的文件</span></td></tr><tr><td class="name"><code>"!.github/"</code></td><td><span lang="en">an exception. In YAML, put quotes around a pattern that starts with <code>!</code> or <code>*</code>.</span><span lang="zh">例外。在 YAML 里，<code>!</code> 或 <code>*</code> 开头的模式要加引号。</span></td></tr></tbody></table></div>
+<p style="margin-top:14px" lang="en">To keep one file of a folder, write <code>src/*</code> and then <code>"!src/a.go"</code>. After <code>src/</code> an exception below it has no effect, as in Git.</p><p style="margin-top:14px" lang="zh">只想保留文件夹里的一个文件，就写 <code>src/*</code>，再写 <code>"!src/a.go"</code>。如果写 <code>src/</code>，里面的例外不起作用，和 Git 一样。</p><div class="two">
+<div>
+<h3><span lang="en">.shrewsrc: settings for the team</span><span lang="zh">.shrewsrc：全队的配置</span></h3>
+<p lang="en">Put it in the root of the repository and commit it. Each line has one word and one value. This is not YAML. Lines with <code>#</code> are comments.</p><p lang="zh">放在仓库根目录并提交。每行一个关键词和一个值。它不是 YAML。<code>#</code> 开头的行是注释。</p>
+</div>
+<pre>include src/
+include docs/
+exclude *.gen.go
+max-size 5MB</pre>
+</div>
+<h3><span lang="en">Which setting wins?</span><span lang="zh">哪个配置优先？</span></h3>
+<div class="scroll"><table><thead><tr><th class="name"><span lang="en">Setting</span><span lang="zh">配置</span></th><th><span lang="en">For whom</span><span lang="zh">对谁有效</span></th><th><span lang="en">Rule</span><span lang="zh">规则</span></th></tr></thead><tbody><tr><td class="name"><code>.gitignore</code></td><td><span lang="en">all</span><span lang="zh">所有人</span></td><td><span lang="en">A file that it ignores is never in the index.</span><span lang="zh">它忽略的文件永远不索引。</span></td></tr><tr><td class="name"><code>.shrewsrc</code></td><td><span lang="en">the team</span><span lang="zh">全队</span></td><td><span lang="en">A file must pass it. Its <code>max-size</code> is stronger than yours.</span><span lang="zh">文件必须通过它。它的 <code>max-size</code> 比你的优先。</span></td></tr><tr><td class="name"><code>.shrews/config.yaml</code></td><td><span lang="en">you</span><span lang="zh">你</span></td><td><span lang="en">A file must pass it too. It can make the index smaller, but not larger than the team file.</span><span lang="zh">文件也必须通过它。它可以让索引更小，不能比团队文件更大。</span></td></tr><tr><td class="name"><code>-only</code> <code>-exclude</code></td><td><span lang="en">you, until <code>-all</code></span><span lang="zh">你，直到用 <code>-all</code></span></td><td><span lang="en">A file must pass the flags too.</span><span lang="zh">文件也必须通过这些参数。</span></td></tr></tbody></table></div>
+<p style="margin-top:14px" lang="en">One exception: when <code>.shrewsrc</code>, <code>include</code> or <code>-only</code> names a dot folder such as <code>.vscode</code>, the default rule <code>.*/</code> does not stop it. After a change of a file, run <code>shrews index</code>. <code>shrews status</code> shows the settings that are in use.</p><p style="margin-top:14px" lang="zh">一个例外：<code>.shrewsrc</code>、<code>include</code> 或 <code>-only</code> 写明了点开头的文件夹（例如 <code>.vscode</code>），默认规则 <code>.*/</code> 就不会挡住它。改完文件后运行 <code>shrews index</code>。<code>shrews status</code> 显示现在生效的配置。</p><h3><span lang="en">Files in .shrews/</span><span lang="zh">.shrews/ 里的文件</span></h3>
+<div class="scroll"><table><thead><tr><th class="name"><span lang="en">File</span><span lang="zh">文件</span></th><th><span lang="en">Content</span><span lang="zh">内容</span></th><th><span lang="en">After <code>shrews clean</code></span><span lang="zh"><code>shrews clean</code> 之后</span></th></tr></thead><tbody><tr><td class="name"><code>config.yaml</code></td><td><span lang="en">your settings</span><span lang="zh">你的配置</span></td><td><span lang="en">stays</span><span lang="zh">保留</span></td></tr><tr><td class="name"><code>index.db</code></td><td><span lang="en">definitions, uses, calls and words; the graph comes from here</span><span lang="zh">定义、引用、调用和单词；图也从这里来</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>zoekt-*/</code></td><td><span lang="en">the text index</span><span lang="zh">文本索引</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>log.jsonl</code></td><td><span lang="en">speed and hit rates, only numbers; <code>SHREWS_LOG=off</code> stops it</span><span lang="zh">速度和命中率，只有数字；<code>SHREWS_LOG=off</code> 关闭它</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>progress.json</code> <code>lock.db</code></td><td><span lang="en">the progress of an index that runs, and the lock for one writer</span><span lang="zh">正在建的索引的进度，和写入锁</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr></tbody></table></div>
+<p style="margin-top:14px" lang="en">Only <code>config.yaml</code> is for you to edit. The format of the other files can change in each version.</p><p style="margin-top:14px" lang="zh">只有 <code>config.yaml</code> 是给你改的。其他文件的格式每个版本都可能变。</p><div class="two">
+<div>
+<h3><span lang="en">shrews graph -json</span><span lang="zh">shrews graph -json</span></h3>
+<p lang="en">For your own tools. <code>in</code> and <code>out</code> count the connections of a node. In an edge, <code>s</code> uses <code>t</code>, <code>n</code> times, and <code>p</code> tells how far to trust it. <code>truncated</code> = there is more than <code>-limit</code>.</p><p lang="zh">给你自己的工具用。<code>in</code> 和 <code>out</code> 是节点的连接数。在 edge 里，<code>s</code> 使用了 <code>t</code>，共 <code>n</code> 次，<code>p</code> 表示可信程度。<code>truncated</code> 表示超过了 <code>-limit</code>，没有全部列出。</p>
+</div>
+<pre>{"root": "Shrews", "level": "symbol",
+ "focus": "Index.SetFolder", "truncated": true,
+ "nodes": [{"id": 822, "name": "compile",
+   "kind": "function", "file": "internal/core/scope.go",
+   "line": 145, "end": 172, "lang": "go", "in": 4, "out": 2}],
+ "edges": [{"s": 675, "t": 822, "n": 1, "p": "exact"}]}</pre>
+</div>
+<div class="two">
+<div>
+<h3><span lang="en">The MCP tool</span><span lang="zh">MCP 工具</span></h3>
+<p lang="en"><code>shrews mcp</code> has one tool, <code>shrews</code>. Its input is one list <code>q</code>; each item is a question as on the command line, and <code>-n N</code> works too. The answer is text. It only reads.</p><p lang="zh"><code>shrews mcp</code> 只有一个工具 <code>shrews</code>。输入是一个列表 <code>q</code>，每一项就是命令行里的一个提问，也可以加 <code>-n N</code>。回答是文本。它只读，不改你的代码。</p>
+</div>
+<pre>{"name": "shrews",
+ "arguments": {"q": ["show Index.Update", "refs Close -n 20"]}}</pre>
+</div>
+<h3><span lang="en">In a script</span><span lang="zh">在脚本里用</span></h3>
+<p lang="en">Answers go to stdout, progress and errors to stderr. Exit code 0 = it worked, also when nothing was found; 1 = an error, such as a mistake in a settings file.</p><p lang="zh">回答写到 stdout，进度和错误写到 stderr。退出码 0 = 成功，找不到结果也是 0；1 = 出错，例如配置文件写错了。</p></div>
+</section>
+
+<section class="band" id="limits">
 <div>
 <h2><span lang="en">Limits you must know</span><span lang="zh">你必须知道的限制</span></h2>
 <div class="two">
