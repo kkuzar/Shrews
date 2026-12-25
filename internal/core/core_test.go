@@ -294,7 +294,7 @@ func TestParallelProcesses(t *testing.T) {
 				if _, err := y.Update(context.Background(), true); err != nil {
 					t.Error(err)
 				}
-				if h, err := y.Text(context.Background(), fmt.Sprintf("round_%d", round)); err != nil || len(h) != 1 {
+				if h, _, err := y.Text(context.Background(), fmt.Sprintf("round_%d", round)); err != nil || len(h) != 1 {
 					t.Errorf("round %d: %v %v", round, h, err)
 				}
 			})
@@ -304,7 +304,7 @@ func TestParallelProcesses(t *testing.T) {
 	if err := os.RemoveAll(filepath.Dir(x.shards(context.Background())[0])); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := x.Text(context.Background(), "round_3"); err == nil {
+	if _, _, err := x.Text(context.Background(), "round_3"); err == nil {
 		t.Error("lost shards must give an error, not an empty answer")
 	}
 	update(t, x, false)

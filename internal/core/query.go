@@ -173,9 +173,12 @@ func more(w *meter, shown, total int) {
 }
 
 func (x *Index) search(ctx context.Context, w *meter, q string, n int) error {
-	hits, err := x.Text(ctx, q)
+	hits, partial, err := x.Text(ctx, q)
 	if err != nil {
 		return err
+	}
+	if partial {
+		defer fmt.Fprintf(w, "stopped after %s: the answer is not complete. Use a longer word, or file: and lang:\n", textLimit)
 	}
 	if len(hits) == 0 {
 		w.miss = 1
@@ -438,7 +441,7 @@ func (x *Index) refs(ctx context.Context, w *meter, name string, n int) error {
 	}
 	if len(uses) == 0 {
 		word := name[strings.LastIndexAny(name, ".:")+1:]
-		hits, err := x.Text(ctx, `case:yes content:"\\b`+word+`\\b"`)
+		hits, _, err := x.Text(ctx, `case:yes content:"\\b`+word+`\\b"`)
 		if err != nil {
 			return err
 		}

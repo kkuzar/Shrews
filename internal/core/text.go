@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp/syntax"
 	"runtime"
 	"slices"
 	"strings"
@@ -243,22 +244,43 @@ type Hit struct {
 	Text string
 }
 
+// textLimit is for the full search. Text such as a.* has no word to look up, so Zoekt must read all files.
+var textLimit = 20 * time.Second
+
+// restOfLine makes one match of a line for a pattern of one character, such as `.` or `\w`: Zoekt keeps each match
+// in memory, and one for each character of a repository is too much. The lines that match are the same.
+func restOfLine(q query.Q) query.Q {
+	r, ok := q.(*query.Regexp)
+	if !ok || r.Regexp.Op != syntax.OpAnyCharNotNL && r.Regexp.Op != syntax.OpAnyChar && r.Regexp.Op != syntax.OpCharClass {
+		return q
+	}
+	re, err := syntax.Parse(`[^\n]*(?:`+r.RegexpString()+`)`, syntax.Perl)
+	if err != nil {
+		return q
+	}
+	c := *r
+	c.Regexp = re
+	return &c
+}
+
 // Text runs a Zoekt query on the shards and, for changed files, on a small index in memory.
-func (x *Index) Text(ctx context.Context, q string) (hits []Hit, err error) {
+// partial = true: textLimit stopped it.
+func (x *Index) Text(ctx context.Context, q string) (hits []Hit, partial bool, err error) {
 	pq, err := query.Parse(q)
 	if err != nil {
-		return nil, fmt.Errorf("bad search query: %w", err)
+		return nil, false, fmt.Errorf("bad search query: %w", err)
 	}
+	pq = query.Map(pq, restOfLine)
 	shards, err := x.openShards(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	all, err := x.files(ctx, "") // one query, so each file is in exactly one of the two groups
 	if err != nil {
 		for _, s := range shards {
 			s.Close()
 		}
-		return nil, err
+		return nil, false, err
 	}
 	var live []fileInfo
 	fresh := map[string]bool{}
@@ -270,7 +292,7 @@ func (x *Index) Text(ctx context.Context, q string) (hits []Hit, err error) {
 		}
 	}
 	if len(fresh) > 0 && len(shards) == 0 {
-		return nil, errors.New("the text index is missing; run `shrews index`")
+		return nil, false, errors.New("the text index is missing; run `shrews index`")
 	}
 	type match struct {
 		score float64
@@ -278,12 +300,17 @@ func (x *Index) Text(ctx context.Context, q string) (hits []Hit, err error) {
 		hits  []Hit
 	}
 	var res []match
+	var mu sync.Mutex
+	limited, cancel := context.WithTimeout(ctx, textLimit)
+	defer cancel()
 	run := func(s zoekt.Searcher, keep func(string) bool) error {
 		defer s.Close()
-		r, err := s.Search(ctx, pq, &zoekt.SearchOptions{ShardMaxMatchCount: 100_000, TotalMaxMatchCount: 100_000, MaxWallTime: 20 * time.Second})
+		r, err := s.Search(limited, pq, &zoekt.SearchOptions{ShardMaxMatchCount: 100_000, TotalMaxMatchCount: 100_000})
 		if err != nil {
 			return err
 		}
+		mu.Lock()
+		defer mu.Unlock()
 		for _, f := range r.Files {
 			if !keep(f.FileName) {
 				continue
@@ -300,39 +327,46 @@ func (x *Index) Text(ctx context.Context, q string) (hits []Hit, err error) {
 		}
 		return nil
 	}
-	for _, s := range shards {
-		err = firstErr(err, run(s, func(p string) bool { return fresh[p] })) // run closes each shard
+	errs, slots := make([]error, len(shards)), make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))
+	var wg sync.WaitGroup
+	for i, s := range shards {
+		wg.Go(func() {
+			slots <- struct{}{}
+			errs[i] = run(s, func(p string) bool { return fresh[p] }) // run closes each shard
+			<-slots
+		})
 	}
-	if err != nil {
-		return nil, err
+	wg.Wait()
+	if err := firstErr(errs...); err != nil {
+		return nil, false, err
 	}
 	if len(live) > 0 {
 		b, err := index.NewShardBuilder(&zoekt.Repository{Name: filepath.Base(x.Root)})
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for _, f := range live {
 			if src, err := os.ReadFile(x.path(f.path)); err == nil {
 				if err := b.AddFile(f.path, src); err != nil {
-					return nil, err
+					return nil, false, err
 				}
 			}
 		}
 		var buf bytes.Buffer
 		if err := b.Write(&buf); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		s, err := index.NewSearcher(memFile(buf.Bytes()))
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if err := run(s, func(string) bool { return true }); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	slices.SortStableFunc(res, func(a, b match) int { return cmp.Or(cmp.Compare(b.score, a.score), strings.Compare(a.path, b.path)) })
 	for _, m := range res {
 		hits = append(hits, m.hits...)
 	}
-	return hits, nil
+	return hits, limited.Err() != nil, ctx.Err()
 }
