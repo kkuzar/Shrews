@@ -100,7 +100,7 @@ func (x *Index) ImportSCIP(ctx context.Context, paths ...string) (err error) {
 	defer x.mu.Unlock()
 	im, start := &importer{syms: map[string]int64{}, done: map[int64]bool{}}, time.Now()
 	defer func() { x.record("scip", event{Files: len(im.done), Skipped: im.skipped}, start, err) }()
-	unlock, err := x.lock(ctx)
+	unlock, err := x.lock(ctx, true)
 	if err != nil {
 		return err
 	}

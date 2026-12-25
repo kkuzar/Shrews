@@ -73,7 +73,8 @@ func addIndexes(tx *sql.Tx) error {
 type Index struct {
 	Root    string
 	Version string                        // of the program, for the log
-	Log     func(format string, a ...any) // progress messages; never part of an answer
+	Log     func(format string, a ...any) // progress messages; never part of an answer. Several goroutines call it
+	Live    func(line string)             // replaces the last live line on a terminal; nil = the progress goes to Log
 	db      *sql.DB
 	mu      sync.Mutex
 	g       *graph
@@ -162,22 +163,30 @@ func (x *Index) migrate() error {
 }
 
 // lock lets only one process write the index. Questions on current files do not need it.
-func (x *Index) lock(ctx context.Context) (unlock func(), err error) {
-	db, err := openDB(filepath.Join(x.Root, dirName, "lock.db"), "busy_timeout(200)")
+// With wait = false it fails immediately when another process has the lock.
+func (x *Index) lock(ctx context.Context, wait bool) (unlock func(), err error) {
+	timeout := "busy_timeout(200)"
+	if !wait {
+		timeout = "busy_timeout(0)"
+	}
+	db, err := openDB(filepath.Join(x.Root, dirName, "lock.db"), timeout)
 	if err != nil {
 		return nil, err
 	}
 	for told := false; ; told = true {
 		tx, err := db.BeginTx(ctx, nil)
 		if err == nil {
+			if wait {
+				_ = os.Remove(x.progressFile()) // from a process that died
+			}
 			return func() { _ = tx.Rollback(); _ = db.Close() }, nil
 		}
 		var busy *sqlite.Error
-		if ctx.Err() != nil || !errors.As(err, &busy) || busy.Code()&0xff != sqlite3.SQLITE_BUSY {
+		if !wait || ctx.Err() != nil || !errors.As(err, &busy) || busy.Code()&0xff != sqlite3.SQLITE_BUSY {
 			return nil, errors.Join(err, db.Close())
 		}
 		if !told {
-			x.Log("another shrews process updates the index; waiting")
+			x.Log("another shrews process updates the index; waiting. `shrews status` shows its progress")
 		}
 		select {
 		case <-ctx.Done():
@@ -252,7 +261,10 @@ func (x *Index) read(f fileInfo) *parsed {
 }
 
 // Stats tells what an update did.
-type Stats struct{ Files, Updated, Removed, Failed, TooLarge int }
+type Stats struct {
+	Files, Updated, Removed, Failed, TooLarge int
+	MaxSize                                   int64
+}
 
 type change struct {
 	todo map[string]fileInfo
@@ -322,19 +334,31 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 		e.Files, e.Changed, e.Failed, e.Skipped = st.Files, st.Updated+st.Removed, st.Failed, st.TooLarge
 		x.record(cmd, e, start, err)
 	}()
-	c, l, err := x.diff(ctx, full)
-	if err != nil {
-		return st, err
+	var c change
+	var l *lister
+	var pr *progress
+	for locked := full; ; locked = true {
+		if locked {
+			var unlock func()
+			if unlock, err = x.lock(ctx, true); err != nil {
+				return st, err
+			}
+			defer unlock()
+			pr = x.startProgress(!full)
+			defer func() { pr.stop(err) }()
+			pr.begin(phaseList, 0)
+		}
+		if c, l, err = x.diff(ctx, full); err != nil {
+			return st, err
+		}
+		if locked || len(c.todo)+len(c.gone)+len(c.same) == 0 && !c.text {
+			break
+		} // else compare again with the lock: another process can have done the work
 	}
-	if len(c.todo)+len(c.gone)+len(c.same) > 0 || c.text {
-		unlock, err := x.lock(ctx)
-		if err != nil {
-			return st, err
-		}
-		defer unlock()
-		if c, l, err = x.diff(ctx, full); err != nil { // another process can have done the work
-			return st, err
-		}
+	if len(c.todo) > maxOverlay || c.text { // a question with much work also shows it
+		pr.mu.Lock()
+		pr.quiet = false
+		pr.mu.Unlock()
 	}
 	for _, f := range c.same {
 		if _, err := x.db.ExecContext(ctx, "UPDATE file SET mtime=? WHERE id=?", f.mtime, f.id); err != nil {
@@ -342,12 +366,12 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 		}
 	}
 	e.List = time.Since(start).Milliseconds()
-	st = Stats{Files: len(l.files), Updated: len(c.todo), Removed: len(c.gone), TooLarge: l.tooLarge}
+	st = Stats{Files: len(l.files), Updated: len(c.todo), Removed: len(c.gone), TooLarge: len(l.tooLarge), MaxSize: l.max}
 	if len(c.todo)+len(c.gone) > 0 {
 		if len(c.todo) > maxOverlay {
 			x.Log("indexing %d files in %s", len(c.todo), x.Root)
 		}
-		if st.Failed, err = x.apply(ctx, c.todo, c.gone); err != nil {
+		if st.Failed, err = x.apply(ctx, pr, c.todo, c.gone); err != nil {
 			return st, err
 		}
 		x.g = nil
@@ -355,7 +379,7 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 	}
 	if c.text {
 		t := time.Now()
-		err = x.buildText(ctx)
+		err = x.buildText(ctx, pr)
 		e.Text = time.Since(t).Milliseconds()
 	}
 	return st, err
@@ -370,9 +394,10 @@ func hash(b []byte) int64 {
 const readError = "read: "
 
 // apply parses files in parallel and writes them in one transaction.
-func (x *Index) apply(ctx context.Context, todo map[string]fileInfo, gone []int64) (failed int, err error) {
+func (x *Index) apply(ctx context.Context, pr *progress, todo map[string]fileInfo, gone []int64) (failed int, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	pr.begin(phaseParse, len(todo))
 	in, out := make(chan fileInfo), make(chan *parsed, 256)
 	go func() {
 		defer close(in)
@@ -391,6 +416,7 @@ func (x *Index) apply(ctx context.Context, todo map[string]fileInfo, gone []int6
 				p := x.read(f)
 				select {
 				case out <- p:
+					pr.done.Add(1)
 				case <-ctx.Done():
 					return
 				}
@@ -443,6 +469,7 @@ func (x *Index) apply(ctx context.Context, todo map[string]fileInfo, gone []int6
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
+	pr.begin(phaseSave, 0)
 	if old == 0 {
 		if err := addIndexes(tx); err != nil {
 			return 0, err
@@ -645,5 +672,3 @@ func (x *Index) Status(ctx context.Context) (string, error) {
 	}
 	return s, rows.Err()
 }
-
-func since(t time.Time) string { return time.Since(t).Round(time.Millisecond).String() }

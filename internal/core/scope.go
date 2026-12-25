@@ -196,7 +196,7 @@ type lister struct {
 	slots    chan struct{}
 	mu       sync.Mutex // for the fields below and the messages
 	files    map[string]fileInfo
-	tooLarge int
+	tooLarge []string // with the size
 }
 
 // do starts a task. On large repositories the disk check is most of the time of a question, so 8 tasks share it.
@@ -240,6 +240,19 @@ func (x *Index) list(ctx context.Context) (*lister, error) {
 	return l, ctx.Err()
 }
 
+// TooLarge lists the files that are larger than max-size.
+func (x *Index) TooLarge(ctx context.Context) (files []string, maxSize int64, err error) {
+	l, err := x.list(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	slices.Sort(l.tooLarge)
+	return l.tooLarge, l.max, nil
+}
+
+// MB prints a size in the unit of max-size.
+func MB(n int64) string { return fmt.Sprintf("%.4g MB", float64(n)/(1<<20)) }
+
 func (l *lister) add(ctx context.Context, rel string) {
 	if strings.HasPrefix(rel, dirName+"/") {
 		return
@@ -267,7 +280,7 @@ func (l *lister) add(ctx context.Context, rel string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if st.Size() > l.max {
-		l.tooLarge++
+		l.tooLarge = append(l.tooLarge, fmt.Sprintf("%s (%s)", rel, MB(st.Size())))
 		return
 	}
 	l.files[rel] = fileInfo{path: rel, size: st.Size(), mtime: st.ModTime().UnixNano()}

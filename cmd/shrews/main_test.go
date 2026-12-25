@@ -6,7 +6,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -33,7 +35,7 @@ func TestCommands(t *testing.T) {
 		{"show Alpha", "func Alpha() { Beta() }"}, {"index", "1 files: 0 updated"}, {"refs Beta", "in Alpha"}, {"status", "go 1"},
 		{"index b", "(the index is partial: only b)"}, {"index", "0 files"}, {"s Alpha", "partial: only b"}, {"index -all", "1 files: 1 updated"}, {"index a.go -exclude x", "1 files"}, {"index -all", "1 files"},
 		{"graph -json", `"level":"dir"`}, {"graph Beta -json", `"level":"symbol"`}, {"graph -html " + page, "nodes"},
-		{"report", "refs"}, {"report -delete", ""}, {"report", "Nothing was sent"},
+		{"status -skipped", "0 files are larger than max-size (2 MB)"}, {"report", "refs"}, {"report -delete", ""}, {"report", "Nothing was sent"},
 	} {
 		var out bytes.Buffer
 		if err := run(context.Background(), append([]string{"-C", dir}, strings.Fields(c.args)...), nil, &out, io.Discard); err != nil {
@@ -120,4 +122,75 @@ func TestMCP(t *testing.T) {
 			t.Errorf("no %q in %s", w, text)
 		}
 	}
+}
+
+func TestConnect(t *testing.T) {
+	x := &core.Index{}
+	var b bytes.Buffer
+	connect(x, &b, nil)
+	x.Log("%s: started", "parse")
+	if x.Live != nil || b.String() != "shrews: parse: started\n" {
+		t.Errorf("not a terminal: %q", &b)
+	}
+	b.Reset()
+	connect(x, &b, func() int { return 16 })
+	x.Live("0123456789")
+	x.Log("done")
+	if want := "\rshrews: 0123456\r" + "\r               \r" + "shrews: done\n"; b.String() != want {
+		t.Errorf("terminal: %q, want %q", &b, want)
+	}
+}
+
+// TestStatusOfOtherProcess runs itself again as the index process.
+func TestStatusOfOtherProcess(t *testing.T) {
+	if dir := os.Getenv("SHREWS_TEST_INDEX"); dir != "" {
+		x, err := core.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x.Log = func(f string, a ...any) {
+			if a[0] == "[2/5] parse" {
+				os.Stdout.WriteString("ready\n")
+				select {} // the phase never ends
+			}
+		}
+		_, _ = x.Update(context.Background(), true)
+		return
+	}
+	dir := repo(t)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestStatusOfOtherProcess$")
+	cmd.Env = append(os.Environ(), "SHREWS_TEST_INDEX="+dir)
+	out, err := cmd.StdoutPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Process.Kill() //nolint:errcheck // usually it is dead
+	if _, err := io.ReadFull(out, make([]byte, 6)); err != nil {
+		t.Fatal(err)
+	}
+	status := func(want string) {
+		t.Helper()
+		var b bytes.Buffer
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := run(ctx, []string{"-C", dir, "status"}, nil, &b, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if !regexp.MustCompile(want).MatchString(b.String()) {
+			t.Errorf("no %q in %s", want, &b)
+		}
+	}
+	status(`^index running \(process \d+\): \[2/5\] parse: 0/1 files \(0%\), 0 files/s, 0s; last update \d+s ago\nroot `)
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	status("^the index process \\d+ died in \\[2/5\\] parse.* Run `shrews index` again\nroot ")
+	if err := run(context.Background(), []string{"-C", dir, "index"}, nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	status(`^root .*\nfiles 1,`)
 }

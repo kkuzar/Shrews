@@ -50,12 +50,12 @@ func (x *Index) files(ctx context.Context, where string) ([]fileInfo, error) {
 }
 
 // buildText writes all Zoekt shards to a new folder, then switches to it.
-func (x *Index) buildText(ctx context.Context) error {
-	t := time.Now()
+func (x *Index) buildText(ctx context.Context, pr *progress) error {
 	files, err := x.files(ctx, "ORDER BY path")
 	if err != nil {
 		return err
 	}
+	pr.begin(phaseText, len(files))
 	name := fmt.Sprintf("zoekt-%d", time.Now().UnixNano())
 	dir := filepath.Join(x.Root, dirName, name)
 	// LargeFiles: without it Zoekt silently leaves out files with many different trigrams.
@@ -80,6 +80,7 @@ func (x *Index) buildText(ctx context.Context) error {
 		}
 		wg.Wait()
 		for i, d := range docs {
+			pr.done.Add(1)
 			if errs[i] != nil {
 				continue // the file stays live, so a later question reads it again
 			}
@@ -91,6 +92,7 @@ func (x *Index) buildText(ctx context.Context) error {
 			}
 		}
 	}
+	pr.begin(phaseTextSave, 0)
 	if err := b.Finish(); err != nil {
 		return err
 	}
@@ -122,7 +124,6 @@ func (x *Index) buildText(ctx context.Context) error {
 			_ = os.RemoveAll(o) // Windows can hold a shard open; the next build removes it
 		}
 	}
-	x.Log("text index: %d files in %s", len(files), since(t))
 	return nil
 }
 
