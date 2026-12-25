@@ -1,4 +1,14 @@
+<p align="center"><img src=".github/logo.png" width="320" alt="The Shrews logo: a shrew with a backpack full of code files and a green magnifying glass"></p>
+
 # Shrews
+
+[![CI](https://github.com/kkuzar/Shrews/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kkuzar/Shrews/actions/workflows/ci.yml)
+[![Release build](https://github.com/kkuzar/Shrews/actions/workflows/release.yml/badge.svg)](https://github.com/kkuzar/Shrews/actions/workflows/release.yml)
+[![Pages](https://github.com/kkuzar/Shrews/actions/workflows/pages.yml/badge.svg?branch=main)](https://kkuzar.github.io/Shrews/)
+[![Latest release](https://img.shields.io/github/v/release/kkuzar/Shrews)](https://github.com/kkuzar/Shrews/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/kkuzar/Shrews/total)](https://github.com/kkuzar/Shrews/releases)
+[![Go version](https://img.shields.io/github/go-mod/go-version/kkuzar/Shrews)](go.mod)
+[![Licence](https://img.shields.io/github/license/kkuzar/Shrews)](LICENSE)
 
 Small, exact answers about code, for AI coding agents and for people.
 
