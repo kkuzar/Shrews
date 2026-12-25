@@ -2,6 +2,8 @@ module github.com/kkuzar/Shrews
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
 	github.com/bmatcuk/doublestar/v4 v4.10.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
