@@ -237,7 +237,7 @@ Time and disk space for the first index with v0.3:
 | Linux, 98,020 files | 1 min 49 s | 5.7 GB | 2.8 GB |
 | Unreal Engine, 228,022 files, on an external USB disk | 4 min 30 s | 10 GB | 3.4 GB |
 
-After that, a question takes about 0.1 s for FFmpeg and 0.6 s for Linux. For Unreal Engine on the USB disk it takes about 20 s, because Shrews first looks for changed files.
+After that, a question takes about 0.1 s for FFmpeg and 0.6 s for Linux. For Unreal Engine on the USB disk it takes 27 to 39 s, because Shrews first looks for changed files.
 
 ## Limits
 
