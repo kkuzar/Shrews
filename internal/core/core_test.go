@@ -181,15 +181,15 @@ func exactRepo(t *testing.T) *Index {
 	write(t, x.Root, "m/b.go", "package m\n\ntype T struct{}\n\nfunc (T) Close() {}\n\ntype U struct{}\n\nfunc (U) Close() {}\n\nfunc Helper() {}\n")
 	update(t, x, true)
 	const pre = "go gomod x v1 `x/m`/"
-	occ := func(line int32, sym string, role scip.SymbolRole) *scip.Occurrence {
+	occ := func(line, col, end int32, sym string, role scip.SymbolRole) *scip.Occurrence {
 		o := &scip.Occurrence{Symbol: pre + sym, SymbolRoles: int32(role)}
-		o.SetSourceRange(scip.Range{Start: scip.Position{Line: line}, End: scip.Position{Line: line, Character: 5}})
+		o.SetSourceRange(scip.Range{Start: scip.Position{Line: line, Character: col}, End: scip.Position{Line: line, Character: end}})
 		return o
 	}
 	def := scip.SymbolRole_Definition
 	b, err := proto.Marshal(&scip.Index{Metadata: &scip.Metadata{}, Documents: []*scip.Document{
-		{RelativePath: "m/a.go", Occurrences: []*scip.Occurrence{occ(3, "T#Close().", 0), occ(4, "U#Close().", 0), occ(5, "Helper().", 0)}},
-		{RelativePath: "m/b.go", Occurrences: []*scip.Occurrence{occ(4, "T#Close().", def), occ(8, "U#Close().", def), occ(10, "Helper().", def)}},
+		{RelativePath: "m/a.go", Occurrences: []*scip.Occurrence{occ(3, 3, 8, "T#Close().", 0), occ(4, 3, 8, "U#Close().", 0), occ(5, 1, 7, "Helper().", 0)}},
+		{RelativePath: "m/b.go", Occurrences: []*scip.Occurrence{occ(4, 9, 14, "T#Close().", def), occ(8, 9, 14, "U#Close().", def), occ(10, 5, 11, "Helper().", def)}},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -504,10 +504,14 @@ func scipFile(t *testing.T, x *Index) string {
 	t.Helper()
 	const open, check = "go gomod x v1 `x/store`/Open().", "go gomod x v1 `x/store`/check()."
 	occ := func(line, col int32, sym string, def bool) *scip.Occurrence {
-		o := &scip.Occurrence{Range: []int32{line, col, col + 4}, Symbol: sym} //nolint:staticcheck // old indexers write this field
-		if line%2 == 1 {                                                       // the new format of a range
+		end := col + 4
+		if sym == check {
+			end++
+		}
+		o := &scip.Occurrence{Range: []int32{line, col, end}, Symbol: sym} //nolint:staticcheck // old indexers write this field
+		if line%2 == 1 {                                                   // the new format of a range
 			o.Range = nil //nolint:staticcheck // see above
-			o.SetSourceRange(scip.Range{Start: scip.Position{Line: line, Character: col}, End: scip.Position{Line: line, Character: col + 4}})
+			o.SetSourceRange(scip.Range{Start: scip.Position{Line: line, Character: col}, End: scip.Position{Line: line, Character: end}})
 		}
 		if def {
 			o.SymbolRoles = int32(scip.SymbolRole_Definition)
@@ -573,6 +577,85 @@ func TestSCIP(t *testing.T) {
 		t.Error("a missing file gives no error")
 	}
 	has(t, ask(t, x, "refs", "check"), "[exact]") // the failed import changed nothing
+}
+
+// The content of a file shows if SCIP data is right for it. The times do not: `git checkout` and `cp` change them.
+func TestSCIPChecksContent(t *testing.T) {
+	src := repo["store/store.go"]
+	for name, c := range map[string]struct {
+		src  string
+		age  time.Duration // how much newer the file is than the SCIP data
+		want bool          // the file has exact data
+	}{
+		"same content, newer file": {src, time.Hour, true},
+		"moved lines, newer file":  {"\n" + src, time.Hour, false},
+		"moved lines, older file":  {"\n" + src, -time.Hour, false},
+		"cut file, older file":     {src[:strings.Index(src, "\treturn")], -time.Hour, false},
+		"new code at the end":      {src + "\nfunc more() { check(\"\") }\n", -time.Hour, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			x := setup(t)
+			write(t, x.Root, "store/store.go", c.src)
+			p := scipFile(t, x)
+			at := time.Now().Add(c.age)
+			if err := os.Chtimes(filepath.Join(x.Root, "store/store.go"), at, at); err != nil {
+				t.Fatal(err)
+			}
+			update(t, x, false)
+			if err := x.ImportSCIP(t.Context(), p); err != nil {
+				t.Fatal(err)
+			}
+			var exact bool
+			if err := x.db.QueryRow("SELECT scip FROM file WHERE path='store/store.go'").Scan(&exact); err != nil || exact != c.want {
+				t.Errorf("exact data %v (%v)", exact, err)
+			}
+		})
+	}
+}
+
+func TestSCIPChecksIndexedVersion(t *testing.T) {
+	x := setup(t)
+	write(t, x.Root, "store/store.go", strings.Replace(repo["store/store.go"], "disk", "tape", 1)) // not in the index
+	if err := x.ImportSCIP(t.Context(), scipFile(t, x)); err != nil {
+		t.Fatal(err)
+	}
+	var exact int
+	if err := x.db.QueryRow("SELECT sum(scip) FROM file WHERE path='store/store.go'").Scan(&exact); err != nil || exact != 0 {
+		t.Errorf("exact data for a version that is not in the index: %d (%v)", exact, err)
+	}
+}
+
+func TestFits(t *testing.T) {
+	const src = "a := größe + size(45.0_r)\n  end"
+	for _, c := range []struct {
+		name       string
+		line, a, b int32
+		sym        string
+		want       bool
+	}{
+		{"a word", 0, 0, 1, "p a.", true},
+		{"start of a word", 1, 2, 4, "p en.", false},
+		{"end of a word", 1, 3, 5, "p nd.", false},
+		{"space", 1, 1, 5, "p end.", false},
+		{"behind the end of the line", 1, 2, 9, "p end.", false},
+		{"behind the end of the file", 9, 0, 1, "p a.", false},
+		{"not a range", 0, 4, 1, "p a.", false},
+		{"no text, as for a module", 0, 0, 0, "p m/", true},
+		{"columns are unclear after non-ASCII text", 0, 12, 14, "p size().", true},
+		{"a local symbol", 1, 3, 5, "local 1", true},
+		{"no symbol", 1, 3, 5, "", true},
+	} {
+		o := &scip.Occurrence{Symbol: c.sym}
+		o.SetSourceRange(scip.Range{Start: scip.Position{Line: c.line, Character: c.a}, End: scip.Position{Line: c.line, Character: c.b}})
+		if got := fits([]byte(src), &scip.Document{Occurrences: []*scip.Occurrence{o}}); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+	// C++ puts a literal operator directly behind the number.
+	o := &scip.Occurrence{Symbol: "cxx . . $ `operator\"\"_r`(1).", Range: []int32{0, 4, 6}} //nolint:staticcheck // old indexers write this field
+	if !fits([]byte("45.0_r"), &scip.Document{Occurrences: []*scip.Occurrence{o}}) {
+		t.Error("literal operator")
+	}
 }
 
 func TestGraph(t *testing.T) {

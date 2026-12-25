@@ -161,22 +161,22 @@ max-size 5MB</pre>
 <ul lang="en">
 <li><b>Words, not ideas.</b> <code>find</code> compares words. When your words are not in the code, an embeddings tool such as semble finds more. The table above shows it.</li>
 <li><b>Very large repositories.</b> Shrews examines all files for changes before each answer. For the 98,000 files of Linux a question takes about 0.25 s (v0.1.0: 0.7 s), and more when the computer is busy.</li>
-<li><b>SCIP data has an age.</b> In files that change later, Shrews uses the syntax tree. Run <code>shrews scip</code> again after large changes.</li>
+<li><b>SCIP data has an age.</b> In files that change later, Shrews uses the syntax tree. The import compares the content, not the file times, but a small change inside one line can stay unseen. Run <code>shrews scip</code> again after large changes.</li>
 </ul>
 <ul lang="zh">
 <li><b>比较单词，不懂意思。</b><code>find</code> 只比较单词。你用的词不在代码里时，semble 这类向量工具找得更多。上面的表格能看到。</li>
 <li><b>很大的仓库。</b>每次回答前，Shrews 要检查所有文件有没有变。Linux 有 98,000 个文件，每次提问大约 0.25 秒（v0.1.0 是 0.7 秒）；电脑忙时会更久。</li>
-<li><b>SCIP 数据会变旧。</b>之后改过的文件，Shrews 改用语法树。大改之后请再运行 <code>shrews scip</code>。</li>
+<li><b>SCIP 数据会变旧。</b>之后改过的文件，Shrews 改用语法树。导入时比较的是内容，不是文件时间；但只在一行里的小改动可能看不出来。大改之后请再运行 <code>shrews scip</code>。</li>
 </ul>
 <ul lang="en">
 <li><b>The Go port of tree-sitter is not 100% equal to the C version.</b> On about 3,850 real files it did not crash, and 14 languages gave the same definitions. C#, Kotlin, Swift and TypeScript had small differences. PHP, Scala and Zig had fewer than four sample files, and Dart had none.</li>
 <li><b>19 languages and assembly.</b> Bash, C, C++, C#, Dart, Go, Java, JavaScript, Kotlin, Lua, PHP, Python, Ruby, Rust, Scala, Swift, TSX, TypeScript, Zig. All other text files get text search.</li>
-<li><b>v0.1.0 is new.</b> Please <a href="https://github.com/kkuzar/Shrews/issues">report problems</a>.</li>
+<li><b>v0.1 is new.</b> Please <a href="https://github.com/kkuzar/Shrews/issues">report problems</a>.</li>
 </ul>
 <ul lang="zh">
 <li><b>Go 版 tree-sitter 和 C 版不是 100% 相同。</b>我们用约 3,850 个真实文件比较：没有崩溃，14 种语言的定义完全相同；C#、Kotlin、Swift、TypeScript 有少量差别。PHP、Scala、Zig 的样本不到 4 个文件，Dart 没有样本。</li>
 <li><b>19 种语言，加汇编。</b>Bash、C、C++、C#、Dart、Go、Java、JavaScript、Kotlin、Lua、PHP、Python、Ruby、Rust、Scala、Swift、TSX、TypeScript、Zig。其他文本文件可以做文本搜索。</li>
-<li><b>v0.1.0 很新。</b>有问题请<a href="https://github.com/kkuzar/Shrews/issues">告诉我们</a>。</li>
+<li><b>v0.1 很新。</b>有问题请<a href="https://github.com/kkuzar/Shrews/issues">告诉我们</a>。</li>
 </ul>
 </div>
 </div>

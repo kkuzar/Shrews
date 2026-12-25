@@ -146,7 +146,7 @@ Index time: about 1 s for 1,500 files, 5 to 8 s for FFmpeg (10,279 files, 339 MB
 ## Limits
 
 - `[syntax]` uses are name matches. For common names, install a SCIP indexer.
-- SCIP data is from the time of the run. In files that changed later, Shrews uses the syntax tree. Run `shrews scip` again after large changes.
+- SCIP data is from the time of the run. In files that changed later, Shrews uses the syntax tree. `shrews scip` finds these files by their content, not by their times. A small change inside one line can stay unseen. Run `shrews scip` again after large changes.
 - `find` compares words (with word stems), not ideas. An embeddings tool such as semble finds more when your words are not in the code.
 - The tree-sitter port is not byte-for-byte equal to the C version. On about 3,850 real files it gave the same definitions in 14 of the languages, and small differences in C#, Kotlin, Swift and TypeScript, most of them in files with syntax that one of the grammars does not know. A file that does not parse stays in the text search.
 - On a very large repository (the Linux kernel, 98,000 files) each question takes about 0.25 s (v0.1.0: 0.7 s), and more on a busy computer, because Shrews examines all files for changes. The symbol graph of the full kernel is too large for the view; give a focus or index a part.
