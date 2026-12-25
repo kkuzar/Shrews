@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/scip-code/scip/bindings/go/scip"
 )
@@ -92,7 +94,7 @@ func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 func tail(s string, n int) string { return s[max(0, len(s)-n):] }
 
 // ImportSCIP replaces the exact data with the content of SCIP files.
-// It skips documents that changed after the SCIP file was made: their line numbers are wrong.
+// It skips documents that do not fit the files on the disk: their line numbers are wrong.
 func (x *Index) ImportSCIP(ctx context.Context, paths ...string) (err error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -143,10 +145,6 @@ func (im *importer) file(ctx context.Context, x *Index, p string) error {
 		return err
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return err
-	}
 	prefix := "" // the indexer can run in a parent folder or a subfolder of the repository
 	v := scip.IndexVisitor{
 		VisitMetadata: func(_ context.Context, m *scip.Metadata) error {
@@ -160,25 +158,39 @@ func (im *importer) file(ctx context.Context, x *Index, p string) error {
 			return nil
 		},
 		VisitDocument: func(ctx context.Context, d *scip.Document) error {
-			return im.document(ctx, prefix+filepath.ToSlash(d.RelativePath), d, st.ModTime().UnixNano())
+			return im.document(ctx, x, prefix+filepath.ToSlash(d.RelativePath), d)
 		},
 	}
 	return v.ParseStreaming(ctx, f)
 }
 
-func (im *importer) document(ctx context.Context, path string, d *scip.Document, made int64) error {
-	var file, mtime int64
-	if im.tx.QueryRowContext(ctx, "SELECT id, mtime FROM file WHERE path=?", path).Scan(&file, &mtime) != nil || mtime > made || im.done[file] {
+func (im *importer) document(ctx context.Context, x *Index, path string, d *scip.Document) error {
+	var file, sum int64
+	if im.tx.QueryRowContext(ctx, "SELECT id, hash FROM file WHERE path=?", path).Scan(&file, &sum) != nil || im.done[file] {
 		im.skipped++
 		return nil
 	}
-	ranges := 0
+	if src, err := os.ReadFile(x.path(path)); err != nil || hash(src) != sum || !fits(src, d) {
+		im.skipped++
+		return nil
+	}
+	end := 0
 	for _, o := range d.Occurrences {
-		if _, ok := o.SourceRange(); ok {
-			ranges++
+		if r, ok := o.SourceRange(); ok && r.IsSingleLine() {
+			end = max(end, int(r.Start.Line)+1)
 		}
 	}
-	if ranges == 0 { // no usable data: the file keeps its syntax answers
+	if end == 0 { // no usable data: the file keeps its syntax answers
+		im.skipped++
+		return nil
+	}
+	// New code at the end moves no name. The syntax tree shows it: there, names of the repository are used after the last name of d.
+	var more bool
+	if err := im.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ref r JOIN name n ON n.id=r.name, json_each('['||r.lines||']') l
+		WHERE r.file=? AND l.value>? AND EXISTS(SELECT 1 FROM def WHERE name=n.text))`, file, end).Scan(&more); err != nil {
+		return err
+	}
+	if more {
 		im.skipped++
 		return nil
 	}
@@ -220,6 +232,39 @@ func (im *importer) document(ctx context.Context, path string, d *scip.Document,
 	}
 	_, err = im.tx.Exec("UPDATE file SET scip=1 WHERE id=?", file)
 	return err
+}
+
+// fits reports if each name in d is a whole word in src. After an edit that moves lines, some are not.
+// The text cannot be compared with the name: they differ for macros, operators, aliases and packages.
+func fits(src []byte, d *scip.Document) bool {
+	lines := bytes.Split(src, []byte("\n"))
+	for _, o := range d.Occurrences {
+		r, ok := o.SourceRange()
+		if !ok || !r.IsSingleLine() || r.Start == r.End || o.Symbol == "" || scip.IsLocalSymbol(o.Symbol) || strings.Contains(o.Symbol, `operator""`) {
+			continue
+		}
+		n, a, b := int(r.Start.Line), int(r.Start.Character), int(r.End.Character)
+		if n < 0 || n >= len(lines) || a < 0 || b < a {
+			return false
+		}
+		l := lines[n]
+		if slices.ContainsFunc(l[:min(b, len(l))], func(c byte) bool { return c >= utf8.RuneSelf }) {
+			continue // the unit of the columns is not always known
+		}
+		if b > len(l) || len(bytes.TrimSpace(l[a:b])) < b-a || inWord(l, a) || inWord(l, b) {
+			return false
+		}
+	}
+	return true
+}
+
+// inWord reports if column i is inside a word.
+func inWord(l []byte, i int) bool {
+	return i > 0 && i < len(l) && isWord(l[i-1]) && isWord(l[i])
+}
+
+func isWord(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z'
 }
 
 func (im *importer) symbol(s string) (int64, error) {
