@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Shrews code index</title>
-<meta name="claude:search" content="Home page of Shrews, a code search and code graph tool in one Go program for AI coding agents and people. It shows how to install and use it, measured results on Linux, FFmpeg, egui and a Python collection against two other tool sets and ripgrep, and its limits. In English and Chinese, with a language switch. White page with emerald and pink blocks, and a cartoon shrew with a backpack and a magnifying glass as the logo.">
+<meta name="claude:search" content="Home page of Shrews, a code search and code graph tool in one Go program for AI coding agents and people. It shows how to install and use it, measured results on Linux, FFmpeg, egui and a Python collection against two other tool sets and ripgrep, and its limits. In English and Chinese, with a language switch. White page with emerald and pink blocks, and a cartoon shrew with a backpack and a magnifying glass as the logo. An animated terminal at the top shows the installation.">
 <meta name="description" content="Shrews gives small, exact answers about code. One Go program joins Zoekt, tree-sitter, SCIP and BM25. For AI coding agents and people.">
 <meta property="og:title" content="Shrews: small, exact answers about code">
 <meta property="og:url" content="https://kkuzar.github.io/Shrews/">
@@ -32,6 +32,9 @@ h3{font-size:18px;font-weight:800;margin:28px 0 8px}
 p{margin:0 0 14px;max-width:68ch}ul{padding-left:20px;max-width:74ch}li{margin-bottom:10px}
 .hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);background:var(--em);color:var(--on)}
 .hero>div{padding:clamp(28px,4vw,60px) max(5vw,16px)}.hero p{font-size:18px}.hero svg{display:block;width:100%;height:100%;min-height:340px}
+.hero .side{display:grid;grid-template-rows:auto minmax(0,1fr);gap:20px}
+.term{background:#04140d;color:#eafff5;border-radius:8px;overflow:hidden}.term div{display:flex;gap:8px;align-items:center;padding-left:14px;background:#0a2419}.term i{width:12px;height:12px;border-radius:6px;background:#ff5f57}.term i+i{background:#febc2e}.term i+i+i{background:#28c840}.term button{border:0;margin-left:auto}
+.term pre{height:300px;overflow:hidden;background:none;white-space:pre-wrap;overflow-wrap:anywhere}.term b{color:#12c584}.term u{display:inline-block;width:8px;height:15px;vertical-align:-2px;background:#eafff5}
 .hero .cmd{background:#04140d;color:#eafff5}.hero small{font-size:14px;display:block;margin-top:10px}
 .cmd{display:flex;align-items:center;background:var(--code);border-radius:4px;margin:0 0 10px}.cmd code{flex:1;padding:11px 14px;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}.cmd button{border:0;border-left:1px solid #8886;border-radius:0 4px 4px 0;font-size:14px}
 code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}p code,li code,td code{font-size:.88em;overflow-wrap:anywhere}
@@ -77,7 +80,10 @@ footer{background:var(--em);color:var(--on)}
 <small lang="en">The script is for macOS and Linux. For Windows, get the zip from <a href="https://github.com/kkuzar/Shrews/releases">Releases</a>. MIT licence.</small>
 <small lang="zh">脚本用于 macOS 和 Linux。Windows 请到 <a href="https://github.com/kkuzar/Shrews/releases">Releases</a> 下载 zip。MIT 许可证。</small>
 </div>
+<div class="side">
+<div class="term"><div><i></i><i></i><i></i><button id="play" type="button" aria-label="Pause or play / 暂停或播放">❚❚</button></div><pre id="tty" role="img" aria-label="Terminal: install Shrews with Homebrew, then ask who uses openDB / 终端：用 Homebrew 安装 Shrews，再问谁用了 openDB"></pre></div>
 <a href="demo.html" aria-label="Open the graph of Shrews / 打开 Shrews 的关系图"><svg id="g" viewBox="0 0 860 650" role="img" aria-label="Call graph of the Shrews source code"></svg></a>
+</div>
 </div>
 
 <section class="band" id="results">
@@ -197,6 +203,16 @@ const big=G.n.map((n,i)=>[n[2],i]).sort((a,b)=>b[0]-a[0]).slice(0,30).map(x=>x[1
 $('g').innerHTML=G.e.map(([a,b])=>{const p=G.n[a],q=G.n[b],mx=(p[0]+q[0])/2+(q[1]-p[1])*.14,my=(p[1]+q[1])/2-(q[0]-p[0])*.14;return `<path d="M${p[0]} ${p[1]}Q${mx|0} ${my|0} ${q[0]} ${q[1]}" fill="none" stroke="var(--on)" stroke-opacity="${b===top?.45:.25}"/>`}).join('')
 +G.n.map((n,i)=>`<circle cx="${n[0]}" cy="${n[1]}" r="${(3+Math.sqrt(n[2])*2.6).toFixed(1)}" fill="${i===top?'#ffd6e0':'var(--on)'}"><title>${esc(n[3])}, ${esc(n[4])}</title></circle>`).join('')
 +big.map(i=>{const n=G.n[i],r=n[0]>640,w=n[3].length*10+30,x=r?n[0]-w:n[0];if(put.length>9||put.some(p=>Math.abs(p[1]-n[1])<24&&x<p[0]+p[2]&&p[0]<x+w))return '';put.push([x,n[1],w]);return `<text x="${n[0]+(r?-1:1)*(8+Math.sqrt(n[2])*2.6)}" y="${n[1]+5}" text-anchor="${r?'end':'start'}" font-size="17" font-weight="800" fill="var(--on)" stroke="var(--em)" stroke-width="4" paint-order="stroke">${esc(n[3])}</text>`}).join('');
+// The terminal in the hero: frame(t) gives its text at second t. Each item is a command and its output.
+const tty=[['brew tap kkuzar/shrews https://github.com/kkuzar/Shrews','==> Tapping kkuzar/shrews'],
+['brew install --cask kkuzar/shrews/shrews',"==> Linking Binary 'shrews' to '/opt/homebrew/bin/shrews'",'🍺  shrews was successfully installed!'],
+['shrews refs openDB','def internal/core/store.go:124-131 func openDB(file string, pragmas ...string) (*sql.DB, error)','2 uses in 1 files [syntax]','internal/core/store.go','  in Open','    115 if x.db, err = openDB(filepath.Join(dir, "index.db"), ...','  in Index.lock','    166 db, err := openDB(filepath.Join(x.Root, dirName, "lock.db"), ...']];
+let end;const frame=t=>{let h='',at=.6;const p='<b>$</b> ',car='<u></u>';
+for(const [c,...out] of tty){if(t<at)return h+p+car;h+=p+esc(c.slice(0,(t-at)*24|0));at+=c.length/24+.7;if(t<at)return h+car;h+='\n';for(const l of out){if(t<at)return h;h+=esc(l)+'\n';at+=.15}at+=1}
+end=at+5;return h+p+car};
+frame(1e9);let t=1.6,last=0,shown,on=!matchMedia('(prefers-reduced-motion:reduce)').matches;if(!on)t=end-1;
+const draw=now=>{if(on)t=(t+Math.min(now-last,100)/1e3)%end;last=now;const h=frame(t);if(h!==shown){$('tty').innerHTML=shown=h;$('tty').scrollTop=1e5}if(on)requestAnimationFrame(draw)};
+const label=()=>$('play').textContent=on?'❚❚':'▶';$('play').onclick=()=>{on=!on;label();if(on)requestAnimationFrame(n=>{last=n;draw(n)})};label();draw(0);
 const lang=l=>{root.dataset.l=l;root.lang=l;for(const b of ['en','zh'])$(b).setAttribute('aria-pressed',b===l);try{localStorage.shrewsLang=l}catch{}};
 $('en').onclick=()=>lang('en');$('zh').onclick=()=>lang('zh');lang(root.dataset.l);
 document.addEventListener('click',e=>{const b=e.target.closest('.cp');if(!b)return;const c=b.previousElementSibling,h=b.innerHTML,done=s=>{b.textContent=s;setTimeout(()=>b.innerHTML=h,1500)};
