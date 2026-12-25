@@ -87,14 +87,25 @@ type home struct {
 	steps []core.State // the phases of the last update
 	runs  bool         // the last one of steps still runs
 	log   []string     // the last messages
+	dirs  folders
 	note  string
 	url   string // of the graph server, after the first use
 }
 
-var tabs = [2]string{"Index", "Graph"}
+var tabs = []string{"Index", "Graph", "Folders"} // Folders only if live
+
+const foldersPage = 2
+
+func (h home) tabs() []string {
+	if h.live {
+		return tabs
+	}
+	return tabs[:foldersPage]
+}
 
 type loaded struct {
 	pages [2]string
+	dirs  []core.Folder
 	err   error
 }
 
@@ -106,7 +117,7 @@ var phaseLine = regexp.MustCompile(`^\[\d+/\d+\] `)
 func runHome(ctx context.Context, x *core.Index, in io.Reader, out io.Writer, live bool) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // stops the update, then x.Close waits for its end
-	h := home{ctx: ctx, x: x, view: viewport.New(), live: live, busy: live}
+	h := home{ctx: ctx, x: x, view: viewport.New(), live: live, busy: live, dirs: folders{open: map[string]bool{}}}
 	if !live {
 		h.note = "reading the graph…"
 	}
@@ -137,10 +148,14 @@ func (h home) load() tea.Msg {
 	if err != nil {
 		return loaded{err: err}
 	}
+	var dirs []core.Folder
 	if h.live {
+		if dirs, err = h.x.Folders(); err != nil {
+			return loaded{err: err}
+		}
 		status = summary(st, g, time.Since(t)) + status
 	}
-	return loaded{pages: [2]string{status, draw(g)}}
+	return loaded{pages: [2]string{status, draw(g)}, dirs: dirs}
 }
 
 // summary tells what is ready: the index, and the graph that comes from it.
@@ -162,6 +177,9 @@ func summary(st core.Stats, g *core.Graph, took time.Duration) string {
 		s += fmt.Sprintf("✓ graph  %d folders, %d connections%s: syntax only, `shrews scip` adds exact ones\n", len(g.Nodes), len(g.Edges), more)
 	default:
 		s += fmt.Sprintf("✓ graph  %d folders, %d connections%s: %d exact, %d syntax\n", len(g.Nodes), len(g.Edges), more, exact, len(g.Edges)-exact)
+	}
+	if st.Ignored != "" {
+		s += "✗ left out by " + core.LocalConfig + ": " + st.Ignored + "\n"
 	}
 	if t := st.Skipped(); t != "" {
 		s += "! " + t
@@ -279,15 +297,24 @@ func (h home) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if n := len(h.steps); n > 0 {
 			h.pages[0] += "\nlast update:\n" + h.progress()
 		}
-		h.view.SetContent(h.pages[h.page])
+		h.dirs.all, h.dirs.changed = msg.dirs, false
+		h.dirs.at = min(h.dirs.at, max(0, len(h.dirs.rows())-1))
+		h.show()
 		return h, nil
 	case tea.KeyPressMsg:
+		if h.page == foldersPage && !h.busy {
+			switch k := msg.String(); k {
+			case "up", "down", "left", "right", "h", "j", "k", "l", "enter", "space":
+				h.note = h.dirs.key(h.x, k)
+				return h, nil
+			}
+		}
 		switch msg.String() {
 		case "q", "esc", "ctrl+c":
 			return h, tea.Quit
 		case "tab":
-			h.page = (h.page + 1) % len(tabs)
-			h.view.SetContent(h.pages[h.page])
+			h.page = (h.page + 1) % len(h.tabs())
+			h.show()
 			h.view.GotoTop()
 			return h, nil
 		case "r":
@@ -315,16 +342,29 @@ func (h home) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return h, cmd
 }
 
+func (h *home) show() {
+	if h.page < foldersPage {
+		h.view.SetContent(h.pages[h.page])
+	}
+}
+
 func (h home) View() tea.View {
 	bar := lipgloss.NewStyle().Bold(true).Render("shrews ")
-	for i, t := range tabs {
+	for i, t := range h.tabs() {
 		bar += lipgloss.NewStyle().Padding(0, 1).Reverse(i == h.page).Render(t)
 	}
-	keys := lipgloss.NewStyle().Faint(true).Render("tab page · ↑↓ scroll · g graph in the browser · r update · q quit")
+	help := "tab page · ↑↓ scroll · g graph in the browser · r update · q quit"
+	if h.page == foldersPage {
+		help = "tab page · ↑↓ move · →← open, close · space in or out · r update the index · q quit"
+	}
+	keys := lipgloss.NewStyle().Faint(true).Render(help)
 	body := h.view.View()
-	if h.busy {
+	if h.busy || h.page == foldersPage {
+		if body = h.progress(); !h.busy {
+			body = h.dirs.view(h.view.Height())
+		}
 		size := lipgloss.NewStyle().MaxWidth(h.view.Width())
-		body = size.Height(h.view.Height()).MaxHeight(h.view.Height()).Render(h.progress())
+		body = size.Height(h.view.Height()).MaxHeight(h.view.Height()).Render(body)
 	}
 	v := tea.NewView(bar + "\n\n" + body + "\n" + h.note + "\n" + keys)
 	v.AltScreen = true

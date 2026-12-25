@@ -90,7 +90,7 @@ func TestHome(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", "") // no browser starts
-	var m tea.Model = home{ctx: ctx, x: x, view: viewport.New(), live: true}
+	var m tea.Model = home{ctx: ctx, x: x, view: viewport.New(), live: true, dirs: folders{open: map[string]bool{}}}
 	send := func(msg tea.Msg) (cmd tea.Cmd) { m, cmd = m.Update(msg); return cmd }
 	see := func(want string) {
 		t.Helper()
@@ -126,7 +126,21 @@ func TestHome(t *testing.T) {
 	}
 	send(cmd())
 	send(tea.KeyPressMsg{Code: tea.KeyTab})
+	send(tea.KeyPressMsg{Code: tea.KeyTab})
 	see("files 4")
+
+	send(tea.KeyPressMsg{Code: tea.KeyTab})
+	send(tea.KeyPressMsg{Code: tea.KeyTab})
+	see("› ✓ ▸ a  1 files")
+	send(tea.KeyPressMsg{Code: tea.KeyDown})
+	send(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	see("› ✗ ▸ b")
+	see("press r to update the index")
+	send(send(tea.KeyPressMsg{Code: 'r', Text: "r"})())
+	see("› ✗ ▸ b") // it stays in the list
+	send(tea.KeyPressMsg{Code: tea.KeyTab})
+	see("files 3")
+	see("left out by .shrews/config.yaml: b/")
 
 	if cmd := send(tea.KeyPressMsg{Code: 'q', Text: "q"}); cmd == nil || cmd() != tea.Quit() {
 		t.Error("q does not quit")
