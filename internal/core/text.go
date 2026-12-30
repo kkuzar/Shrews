@@ -33,8 +33,8 @@ func (m memFile) Size() (uint32, error) { return uint32(len(m)), nil }
 func (m memFile) Close()                {}
 func (m memFile) Name() string          { return "live" }
 
-func (x *Index) files(ctx context.Context, where string) ([]fileInfo, error) {
-	rows, err := x.db.QueryContext(ctx, "SELECT id, path, size, mtime, zok FROM file "+where)
+func (x *Index) files(ctx context.Context, where string, a ...any) ([]fileInfo, error) {
+	rows, err := x.db.QueryContext(ctx, "SELECT id, path, size, mtime, zok FROM file "+where, a...)
 	if err != nil {
 		return nil, err
 	}

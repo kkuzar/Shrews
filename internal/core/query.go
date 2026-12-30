@@ -2,14 +2,18 @@ package core
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"regexp/syntax"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Usage describes the questions. The CLI, the MCP server and `shrews agents` all show this text.
@@ -174,6 +178,9 @@ func more(w *meter, shown, total int) {
 
 func (x *Index) search(ctx context.Context, w *meter, q string, n int) error {
 	hits, partial, err := x.Text(ctx, q)
+	if e := (*syntax.Error)(nil); errors.As(err, &e) {
+		return fmt.Errorf("%w. To find special characters, write \\( for ( and \\[ for [", err)
+	}
 	if err != nil {
 		return err
 	}
@@ -261,6 +268,41 @@ func cut(ls []string, from, to int) string {
 
 const maxShow = 400
 
+// otherCase changes the case of the first letter of the last name: Index.open -> Index.Open.
+func otherCase(name string) string {
+	i := strings.LastIndexAny(name, ".:") + 1
+	r, n := utf8.DecodeRuneInString(name[i:])
+	c := unicode.ToUpper(r)
+	if c == r {
+		c = unicode.ToLower(r)
+	}
+	return name[:i] + string(c) + name[i+n:]
+}
+
+// showFile answers for the last part of a path. It returns false if no file has it.
+func (x *Index) showFile(ctx context.Context, w *meter, name string) (bool, error) {
+	fs, err := x.files(ctx, "WHERE substr(path, -length(?1)) = ?1 ORDER BY path LIMIT 11", "/"+strings.TrimPrefix(name, "/"))
+	if err != nil || len(fs) == 0 {
+		return false, err
+	}
+	if len(fs) == 1 {
+		ds, err := x.defs(ctx, "WHERE f.path=? ORDER BY d.line, d.end DESC", fs[0].path)
+		if err != nil || len(ds) == 0 {
+			return false, err
+		}
+		return true, outline(w, ds)
+	}
+	fmt.Fprintln(w, "several files have this name:")
+	for i, f := range fs {
+		if i == 10 {
+			fmt.Fprintln(w, "  ...")
+			break
+		}
+		fmt.Fprintln(w, " ", f.path)
+	}
+	return true, nil
+}
+
 func (x *Index) show(ctx context.Context, w *meter, name string, n int) error {
 	if ds, err := x.defs(ctx, "WHERE f.path=? ORDER BY d.line, d.end DESC", strings.TrimPrefix(name, "./")); err != nil {
 		return err
@@ -270,6 +312,20 @@ func (x *Index) show(ctx context.Context, w *meter, name string, n int) error {
 	ds, err := x.Lookup(ctx, name)
 	if err != nil {
 		return err
+	}
+	if len(ds) == 0 {
+		if ok, err := x.showFile(ctx, w, name); ok || err != nil {
+			return err
+		}
+	}
+	if o := otherCase(name); o != name {
+		others, err := x.Lookup(ctx, o)
+		if err != nil {
+			return err
+		}
+		if i := slices.IndexFunc(others, func(d Def) bool { return d.Kind != "variable" && d.Kind != "file" }); i >= 0 {
+			fmt.Fprintf(w, "also: %s %s\n", others[i].full(), others[i].loc())
+		}
 	}
 	if len(ds) == 0 {
 		return x.missing(ctx, w, name)
@@ -467,10 +523,19 @@ func (x *Index) refs(ctx context.Context, w *meter, name string, n int) error {
 	} else if exact > 0 {
 		label = fmt.Sprintf("[%d exact, others syntax: marked ~]", exact)
 	}
-	if exact == 0 && len(targets) > 1 {
-		label += fmt.Sprintf(" the name has %d definitions; the uses are not separated", len(targets))
-	}
 	fmt.Fprintf(w, "%d uses in %d files %s\n", len(uses), len(files), label)
+	if exact < len(uses) {
+		base, same := name[strings.LastIndexAny(name, ".:")+1:], 0
+		if len(targets) > 0 {
+			base = targets[0].Name
+		}
+		if err := x.db.QueryRowContext(ctx, "SELECT count(*) FROM def WHERE name=? AND kind<>'file'", base).Scan(&same); err != nil {
+			return err
+		}
+		if same > 1 {
+			fmt.Fprintf(w, "! %d definitions have the name %s; the type is not checked. Exact: shrews scip\n", same, base)
+		}
+	}
 	last, in := "", ""
 	var src []string
 	for _, u := range uses[:min(n, len(uses))] {
