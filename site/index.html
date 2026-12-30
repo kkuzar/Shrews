@@ -151,10 +151,10 @@ shrews graph                <span lang="en"># the graph in your browser</span><s
 <p class="note" lang="en"><code>shrews</code> alone makes or updates the index and ends. <code>shrews tui</code> opens the screen with the graph. <code>node_modules</code> stays out; <code>shrews index -add node_modules/react</code> adds one package. <code>shrews report -bench</code> measures Shrews on your repository and prints rounded numbers without names or paths. Nothing is sent.</p>
 <p class="note" lang="zh">只输入 <code>shrews</code> 会建立或更新索引，然后结束。<code>shrews tui</code> 打开带关系图的界面。<code>node_modules</code> 默认不索引；<code>shrews index -add node_modules/react</code> 加上一个包。<code>shrews report -bench</code> 在你的仓库上测量 Shrews，只打印取整的数字，没有名字和路径。从不上传。</p>
 <h3><span lang="en">Connect an agent</span><span lang="zh">连接 agent</span></h3>
-<div class="cmd"><code>shrews agents >> CLAUDE.md</code><button type="button" class="cp"><span lang="en">Copy</span><span lang="zh">复制</span></button></div>
+<div class="cmd"><code>shrews agents -install</code><button type="button" class="cp"><span lang="en">Copy</span><span lang="zh">复制</span></button></div>
 <div class="cmd"><code>claude mcp add shrews -- shrews mcp</code><button type="button" class="cp"><span lang="en">Copy</span><span lang="zh">复制</span></button></div>
-<p class="note" lang="en">Use one of the two. The first adds short instructions for the command line. The second starts an MCP server over stdio with one tool.</p>
-<p class="note" lang="zh">两个选一个。第一个写入简短的命令行说明。第二个通过 stdio 启动 MCP 服务，只有一个工具。</p>
+<p class="note" lang="en">Use one of the two. The first writes short instructions for all repositories to <code>~/.claude/CLAUDE.md</code> and <code>~/.codex/AGENTS.md</code>. Run it again after an update: it replaces only its own part. For one repository, use <code>shrews agents >> CLAUDE.md</code>. The second starts an MCP server over stdio with one tool.</p>
+<p class="note" lang="zh">两个选一个。第一个把简短的说明写进 <code>~/.claude/CLAUDE.md</code> 和 <code>~/.codex/AGENTS.md</code>，对所有仓库有效。升级后可以再运行一次，它只替换自己那一段。只想用在一个仓库里，就用 <code>shrews agents >> CLAUDE.md</code>。第二个通过 stdio 启动 MCP 服务，只有一个工具。</p>
 </div>
 <div>
 <pre>$ shrews refs lister.add
@@ -259,7 +259,7 @@ shrews s 'TODO -file:third_party case:yes' </pre></div>
 
   Ask      shrews find WORDS
   Explore  shrews tui         graph, source, folders and numbers
-  Agents   shrews agents &gt;&gt; CLAUDE.md
+  Agents   shrews agents -install     for Claude Code and Codex
 
 ! Uses are matched by name. For compiler data: shrews scip</pre></div>
 <div class="tut"><div><h3><span lang="en">Index without a screen: scripts, CI and logs</span><span lang="zh">没有界面时建索引：脚本、CI 和日志</span></h3>
