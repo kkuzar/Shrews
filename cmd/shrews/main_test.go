@@ -35,7 +35,7 @@ func TestCommands(t *testing.T) {
 		{"show Alpha", "func Alpha() { Beta() }"}, {"index", "1 files: 0 updated"}, {"refs Beta", "in Alpha"}, {"status", "go 1"},
 		{"index b", "(the index is partial: only b)"}, {"index", "0 files"}, {"s Alpha", "partial: only b"}, {"index -all", "1 files: 1 updated"}, {"index a.go -exclude x", "1 files"}, {"index -all", "1 files"},
 		{"graph -json", `"level":"dir"`}, {"graph Beta -json", `"level":"symbol"`}, {"graph -html " + page, "nodes"},
-		{"status -skipped", "0 files are larger than max-size (2 MB)"}, {"report", "refs"}, {"report -delete", ""}, {"report", "Nothing was sent"},
+		{"status -skipped", "0 files are larger than max-size (2 MB)"}, {"report", "refs"}, {"report -bench", "calls that fit several definitions"}, {"report -delete", ""}, {"report", "Nothing was sent"},
 	} {
 		var out bytes.Buffer
 		if err := run(context.Background(), append([]string{"-C", dir}, strings.Fields(c.args)...), nil, &out, io.Discard); err != nil {
@@ -48,7 +48,7 @@ func TestCommands(t *testing.T) {
 	if b, err := os.ReadFile(page); err != nil || !bytes.Contains(b, []byte("<canvas")) {
 		t.Errorf("exported page: %v", err)
 	}
-	for _, bad := range []string{"fly", "tui", "show", "graph -level moon -json", "graph -addr 0.0.0.0:0 -no-open", "graph -bad", "index -bad", "index -only [", "scip none.scip"} {
+	for _, bad := range []string{"fly", "tui", "show", "graph -level moon -json", "graph -addr 0.0.0.0:0 -no-open", "graph -bad", "index -bad", "report -bad", "index -only [", "scip none.scip"} {
 		if err := run(context.Background(), append([]string{"-C", dir}, strings.Fields(bad)...), nil, io.Discard, io.Discard); err == nil {
 			t.Errorf("%s: no error", bad)
 		}

@@ -51,8 +51,9 @@ scip [FILE...]    run the installed SCIP indexers, or import SCIP files, for [ex
 status            show what the index holds, and the progress of an index that runs in another process
                   -skipped lists the files that are larger than max-size
 clean             delete all indexes, the graph data, the SCIP data and the log; .shrews/config.yaml stays
-report            show speed and hit rates from the local log. The log has only numbers and is never sent.
-                  -delete removes it; SHREWS_LOG=off stops it
+report            print speed, memory and hit rates to share: rounded numbers, no names, no paths. Nothing is sent.
+                  -bench also measures questions that it makes itself, about one minute
+                  -delete removes the local log behind it; SHREWS_LOG=off stops that log
 
 View and connect
 tui               open a screen that shows the progress of the index, then all its numbers and the graph;
@@ -149,10 +150,16 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 	defer x.Close()
 	x.Version = versionText()
 	if cmd == "report" {
-		if len(args) == 1 && args[0] == "-delete" {
+		switch strings.Join(args, " ") {
+		case "-delete":
 			return x.DeleteLog()
+		case "", "-bench":
+			if err := x.Report(ctx, out); err != nil || len(args) == 0 {
+				return err
+			}
+			return x.Bench(ctx, out, time.Minute)
 		}
-		return x.Report(out)
+		return errors.New("`shrews report` has the options -bench and -delete only")
 	}
 	var width func() int
 	if isTerminal(log) {

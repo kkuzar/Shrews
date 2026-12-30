@@ -474,7 +474,8 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 			return st, err
 		}
 		x.g = nil
-		e.Parse = time.Since(start).Milliseconds() - e.List
+		e.Save = time.Since(pr.now.Start).Milliseconds() // the last phase of apply
+		e.Parse = time.Since(start).Milliseconds() - e.List - e.Save
 	}
 	if c.text {
 		t := time.Now()
@@ -753,16 +754,14 @@ func split(s string) string {
 	return b.String()
 }
 
-// Status is a summary of the index.
-func (x *Index) Status(ctx context.Context) (string, error) {
-	var files, defs, refs, syms, exact, live, bad int
-	err := x.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM file),(SELECT count(*) FROM def WHERE kind<>'file'),(SELECT count(*) FROM ref),
-		(SELECT count(*) FROM sym),(SELECT count(*) FROM file WHERE scip=1),(SELECT count(*) FROM file WHERE zok=0),(SELECT count(*) FROM file WHERE err<>'')`).
-		Scan(&files, &defs, &refs, &syms, &exact, &live, &bad)
-	if err != nil {
-		return "", err
-	}
-	var size, text int64
+// Exact tells if the index has compiler data.
+func (x *Index) Exact(ctx context.Context) bool {
+	var n int
+	return x.db.QueryRowContext(ctx, "SELECT 1 FROM occ LIMIT 1").Scan(&n) == nil
+}
+
+// sizes returns the bytes of all files of the index, and of the text index alone.
+func (x *Index) sizes() (size, text int64) {
 	_ = filepath.WalkDir(filepath.Join(x.Root, dirName), func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			if i, err := d.Info(); err == nil {
@@ -774,6 +773,19 @@ func (x *Index) Status(ctx context.Context) (string, error) {
 		}
 		return nil
 	})
+	return size, text
+}
+
+// Status is a summary of the index.
+func (x *Index) Status(ctx context.Context) (string, error) {
+	var files, defs, refs, syms, exact, live, bad int
+	err := x.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM file),(SELECT count(*) FROM def WHERE kind<>'file'),(SELECT count(*) FROM ref),
+		(SELECT count(*) FROM sym),(SELECT count(*) FROM file WHERE scip=1),(SELECT count(*) FROM file WHERE zok=0),(SELECT count(*) FROM file WHERE err<>'')`).
+		Scan(&files, &defs, &refs, &syms, &exact, &live, &bad)
+	if err != nil {
+		return "", err
+	}
+	size, text := x.sizes()
 	conf, flags, err := x.Scope(ctx)
 	if err != nil {
 		return "", err
