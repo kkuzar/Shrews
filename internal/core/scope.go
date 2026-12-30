@@ -25,6 +25,7 @@ const ConfigName = ".shrewsrc"
 type Scope struct {
 	Include []string `json:"include,omitempty"` // empty = all files
 	Exclude []string `json:"exclude,omitempty"`
+	Add     []string `json:"add,omitempty"` // folders and files that Git or a built-in rule leaves out
 	MaxSize int64    `json:"-"`
 }
 
@@ -82,13 +83,23 @@ func readConfig(file string) (Scope, error) {
 	return s, nil
 }
 
-// SetScope stores the choice of `shrews index -only -exclude`. An empty scope selects all files again.
+// SetScope stores the choice of `shrews index -only -exclude -add`. An empty scope selects all files again.
 func (x *Index) SetScope(ctx context.Context, s Scope) error {
 	for i, p := range s.Include { // allow ./src and paths from the shell
 		s.Include[i] = strings.TrimPrefix(filepath.ToSlash(p), "./")
 	}
 	if _, err := compile("", append(append([]string{}, s.Include...), s.Exclude...)); err != nil {
 		return err
+	}
+	for i, p := range s.Add {
+		p = path.Clean(filepath.ToSlash(p))
+		if !filepath.IsLocal(p) || p == "." || slices.ContainsFunc(strings.Split(p, "/"), func(d string) bool { return skipDirs[d] }) {
+			return fmt.Errorf("-add needs a folder or a file in the repository, not %q", p)
+		}
+		if _, err := os.Stat(x.path(p)); err != nil {
+			return fmt.Errorf("-add: %w", err)
+		}
+		s.Add[i] = p
 	}
 	b, err := json.Marshal(s)
 	if err != nil {
@@ -197,10 +208,14 @@ func covers(rs []rule, file string) bool {
 	return match(rs, file, false)
 }
 
+// builtin stands before the `exclude` list of LocalConfig, so "!node_modules/" there brings the folder back.
+var builtin = []string{"node_modules/", ".venv/", "__pycache__/"}
+
 type lister struct {
 	x        *Index
+	extra    []string // Scope.Add
 	in, out  [][]rule // a file must match each list in `in`, and no list in `out`
-	local    []rule   // the `exclude` list of LocalConfig
+	local    []rule   // builtin and the `exclude` list of LocalConfig
 	max      int64
 	wg       sync.WaitGroup
 	slots    chan struct{}
@@ -237,9 +252,9 @@ func (x *Index) newLister(ctx context.Context) (*lister, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &lister{x: x, files: map[string]fileInfo{}, max: cmp.Or(conf.MaxSize, local.MaxSize), slots: make(chan struct{}, 8),
+	l := &lister{x: x, extra: flags.Add, files: map[string]fileInfo{}, max: cmp.Or(conf.MaxSize, local.MaxSize), slots: make(chan struct{}, 8),
 		folders: map[string]int{}, ignored: map[string]int{}, skips: map[string]string{".": ""}}
-	if l.local, err = compile("", local.Exclude); err != nil {
+	if l.local, err = compile("", slices.Concat(builtin, local.Exclude)); err != nil {
 		return nil, fmt.Errorf("%s: %w", LocalConfig, err)
 	}
 	// A name in an include list is a clear wish: -only .vscode needs an exception to the rule .*/
@@ -293,6 +308,19 @@ func (x *Index) list(ctx context.Context) (*lister, error) {
 	}
 	l.do(func() { l.repo(ctx, "") })
 	l.wg.Wait()
+	// The user asked for these by name, so only the exclude lists and max-size are valid there.
+	e := &lister{x: x, out: l.out, max: l.max, slots: l.slots, files: l.files, tooLarge: l.tooLarge,
+		folders: map[string]int{}, skips: map[string]string{".": ""}}
+	for _, p := range l.extra {
+		if st, err := os.Stat(x.path(p)); err == nil && !st.IsDir() {
+			x.stat([]string{p}, func(_ int, st stat) { e.add(ctx, p, st) })
+		} else if err == nil { // after a change of the branch, it can be gone
+			e.do(func() { e.walk(ctx, p, nil) })
+		}
+	}
+	e.wg.Wait()
+	slices.Sort(e.tooLarge)
+	l.tooLarge = slices.Compact(e.tooLarge)
 	return l, ctx.Err()
 }
 
@@ -302,7 +330,6 @@ func (x *Index) TooLarge(ctx context.Context) (files []string, maxSize int64, er
 	if err != nil {
 		return nil, 0, err
 	}
-	slices.Sort(l.tooLarge)
 	return l.tooLarge, l.max, nil
 }
 
@@ -436,7 +463,7 @@ func (l *lister) repo(ctx context.Context, dir string) {
 	l.x.stat(files, func(i int, st stat) { l.add(ctx, files[i], st) })
 }
 
-var skipDirs = map[string]bool{".git": true, ".hg": true, ".svn": true, dirName: true, "node_modules": true, ".venv": true, "__pycache__": true}
+var skipDirs = map[string]bool{".git": true, ".hg": true, ".svn": true, dirName: true}
 
 // walk is for folders without Git. It reads the .gitignore files itself; rules come from the folders above.
 func (l *lister) walk(ctx context.Context, dir string, rules []rule) {

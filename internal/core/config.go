@@ -104,7 +104,7 @@ func (x *Index) SetFolder(dir string, in bool) error {
 	}
 	out := "/" + escapeGlob(dir) + "/"
 	list.Content = slices.DeleteFunc(list.Content, func(n *yaml.Node) bool { return n.Value == out || n.Value == "!"+out })
-	var lines []string
+	lines := slices.Clone(builtin)
 	for _, n := range list.Content {
 		lines = append(lines, n.Value)
 	}

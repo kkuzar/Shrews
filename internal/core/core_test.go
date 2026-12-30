@@ -114,7 +114,7 @@ func TestQuestions(t *testing.T) {
 	has(t, ask(t, x, "show", "configuration"), "no definition", "similar:", "func Open")
 	has(t, ask(t, x, "show", "main", "check"), "func main", "func check")
 
-	has(t, ask(t, x, "refs", "Open"), "2 uses in 2 files [syntax] the name has 2 definitions", "in main", "in run")
+	has(t, ask(t, x, "refs", "Open"), "2 uses in 2 files [syntax]\n! 2 definitions have the name Open", "in main", "in run")
 	has(t, ask(t, x, "refs", "coffee"), "[text]", "README.md:3")
 
 	// Go and Python have an Open each; a language never links to the other one.
@@ -747,4 +747,41 @@ func TestOldFormat(t *testing.T) {
 		_ = y.Close()
 		t.Error("a different format gives no error")
 	}
+}
+
+func TestHonestAnswers(t *testing.T) {
+	x := setup(t)
+	write(t, x.Root, "c/c.go", "package c\n\ntype A struct{}\ntype B struct{}\n\nfunc (A) Close() {}\nfunc (B) Close() {}\nfunc open() {}\n\nfunc use(a A) { a.Close(); once() }\nfunc once() {}\n\nvar check = 1\n")
+	write(t, x.Root, "d/tool.py", "x = 1\n")
+	update(t, x, true)
+	const warn = "definitions have the name"
+	has(t, ask(t, x, "refs", "A.Close"), "! 2 definitions have the name Close; the type is not checked. Exact: shrews scip")
+	hasNot(t, ask(t, x, "refs", "once"), warn)
+
+	has(t, ask(t, x, "show", "open"), "also: Open ", "\nc/c.go:8 function open")
+	has(t, ask(t, x, "show", "store.go:open"), "also: Open store/store.go", "no definition of store.go:open")
+	hasNot(t, ask(t, x, "show", "once"), "also:")
+	hasNot(t, ask(t, x, "show", "Check"), "also: check c/c.go") // a variable says nothing
+	if got := otherCase("a.éb"); got != "a.Éb" {
+		t.Error(got)
+	}
+
+	has(t, ask(t, x, "show", "store.go"), "store/store.go\n  4-6 func Open")
+	has(t, ask(t, x, "show", "tool.py"), "several files have this name:\n  d/tool.py\n  py/tool.py\n")
+	has(t, ask(t, x, "show", "ore.go"), "no definition of ore.go")
+	for i := range 11 {
+		write(t, x.Root, fmt.Sprintf("many/%d/same.go", i), "package same\n")
+	}
+	write(t, x.Root, "empty/none.go", "")
+	update(t, x, true)
+	if got := ask(t, x, "show", "same.go"); strings.Count(got, "same.go") != 10 || !strings.HasSuffix(got, "  ...\n") {
+		t.Error(got)
+	}
+	has(t, ask(t, x, "show", "none.go"), "no definition of none.go")
+
+	err := x.Run(t.Context(), &bytes.Buffer{}, []string{"s", "Open("})
+	if err == nil || !strings.Contains(err.Error(), `write \( for (`) {
+		t.Error(err)
+	}
+	has(t, ask(t, x, "s", `Open\(`), "store/store.go")
 }

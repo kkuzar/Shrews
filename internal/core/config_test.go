@@ -195,3 +195,114 @@ func TestIncludeDotFolder(t *testing.T) {
 		t.Errorf("own choice: %s", got)
 	}
 }
+
+func TestPackages(t *testing.T) {
+	const old = "exclude: [.*/]\n" // a file from an earlier version
+	for _, c := range []struct {
+		name, ignore   string
+		git, commit    bool
+		plain, allowed string
+	}{
+		{"ignored", "node_modules\n", true, false, ".gitignore a.go", ".gitignore a.go"},
+		{"no Git", "", false, false, "a.go", "a.go web/node_modules/p/i.js"},
+		{"committed", "", true, true, "a.go", "a.go web/node_modules/p/i.js"},
+		{"new", "", true, false, "a.go", "a.go web/node_modules/p/i.js"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			x := openEmpty(t)
+			if err := os.RemoveAll(x.path("b")); err != nil {
+				t.Fatal(err)
+			}
+			write(t, x.Root, "web/node_modules/p/i.js", "function theirs() {}\n")
+			if c.ignore != "" {
+				write(t, x.Root, ".gitignore", c.ignore)
+			}
+			if c.git {
+				git(t, x.Root, "init", "-q")
+			}
+			if c.commit {
+				git(t, x.Root, "add", "-A")
+			}
+			for _, s := range []struct{ conf, want string }{{old, c.plain}, {"exclude: ['!node_modules/']\n", c.allowed}} {
+				write(t, x.Root, LocalConfig, s.conf)
+				update(t, x, true)
+				if got := indexed(t, x); got != s.want {
+					t.Errorf("%q: %s, want %s", s.conf, got, s.want)
+				}
+			}
+		})
+	}
+}
+
+func TestPackagesOnScreen(t *testing.T) {
+	x := openEmpty(t)
+	write(t, x.Root, "node_modules/p/i.js", "function theirs() {}\n")
+	for _, c := range []struct {
+		in   bool
+		want string
+	}{{true, "a.go b/b.go node_modules/p/i.js"}, {false, "a.go b/b.go"}} {
+		if err := x.SetFolder("node_modules", c.in); err != nil {
+			t.Fatal(err)
+		}
+		update(t, x, true)
+		if got := indexed(t, x); got != c.want {
+			t.Errorf("in = %v: %s", c.in, got)
+		}
+	}
+}
+
+func TestAdd(t *testing.T) {
+	x := openEmpty(t)
+	write(t, x.Root, ".gitignore", "node_modules\n*.log\n")
+	for _, n := range []string{"node_modules/.pnpm/react@1/i.js", "node_modules/.pnpm/react@1/node_modules/dep/d.js", "node_modules/.pnpm/react@1/x.log", "node_modules/vue/i.js", "one.log", "two.log"} {
+		write(t, x.Root, n, "function theirs() {}\n")
+	}
+	if err := os.Symlink(".pnpm/react@1", x.path("node_modules/react")); err != nil {
+		t.Skip(err)
+	}
+	write(t, x.Root, "node_modules/vue/.gitignore", "own.js\n")
+	write(t, x.Root, "node_modules/vue/own.js", "x\n")
+	git(t, x.Root, "init", "-q")
+	const own = ".gitignore a.go b/b.go"
+	for _, c := range []struct {
+		s    Scope
+		want string
+	}{
+		{Scope{Add: []string{"node_modules/vue/"}}, own + " node_modules/vue/.gitignore node_modules/vue/i.js"},
+		{Scope{Add: []string{"node_modules/react"}}, own + " node_modules/react/i.js node_modules/react/node_modules/dep/d.js node_modules/react/x.log"}, // a link of pnpm
+		{Scope{Add: []string{"node_modules/react"}, Exclude: []string{"dep", "*.log"}}, own + " node_modules/react/i.js"},
+		{Scope{Add: []string{"./one.log"}, Include: []string{"b"}}, "b/b.go one.log"},
+		{Scope{Add: []string{"b", "a.go"}}, own}, // not two times
+		{Scope{}, own},
+	} {
+		if err := x.SetScope(t.Context(), c.s); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 { // the choice stays
+			update(t, x, false)
+			if got := indexed(t, x); got != c.want {
+				t.Errorf("%+v\n got %s\nwant %s", c.s, got, c.want)
+			}
+		}
+	}
+	for _, bad := range []string{".", "..", "../x", "/etc", ".git", "b/.git/x", dirName, "none"} {
+		if err := x.SetScope(t.Context(), Scope{Add: []string{bad}}); err == nil {
+			t.Errorf("%s: no error", bad)
+		}
+	}
+	if err := x.SetScope(t.Context(), Scope{Add: []string{"node_modules/vue"}}); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := x.Status(t.Context()); err != nil {
+		t.Error(err)
+	} else {
+		has(t, s, "left out by default: node_modules/", "added by shrews index -add: node_modules/vue")
+	}
+	if err := os.RemoveAll(x.path("node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	update(t, x, false)
+	if got := indexed(t, x); got != own {
+		t.Errorf("after the folder is gone: %s", got)
+	}
+}

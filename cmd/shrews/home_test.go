@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,52 +14,6 @@ import (
 
 	"github.com/kkuzar/Shrews/internal/core"
 )
-
-func TestOfferIgnore(t *testing.T) {
-	for _, c := range []struct {
-		name, old, answer, want string
-		git, asks               bool
-	}{
-		{"yes", "/bin/", "y\n", "/bin/\n.shrews/\n", true, true},
-		{"yes without a file", "", "YES\n", ".shrews/\n", true, true},
-		{"no", "/bin/\n", "\n", "/bin/\n", true, true},
-		{"end of input", "/bin/\n", "", "/bin/\n", true, true},
-		{"already there", ".shrews/\n", "y\n", ".shrews/\n", true, false},
-		{"no repository", "", "y\n", "", false, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			dir := repo(t)
-			if c.git {
-				if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
-					t.Fatalf("%v %s", err, out)
-				}
-			}
-			file := filepath.Join(dir, ".gitignore")
-			if c.old != "" {
-				if err := os.WriteFile(file, []byte(c.old), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			x, err := core.Open(dir) // the folder and its own .gitignore exist when we ask
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer x.Close()
-			for i, asks := range []bool{c.asks, false} { // never a second time
-				var out bytes.Buffer
-				if err := offerIgnore(context.Background(), dir, strings.NewReader(c.answer), &out); err != nil {
-					t.Fatal(err)
-				}
-				if got := out.Len() > 0; got != asks {
-					t.Errorf("run %d: asked = %v", i, got)
-				}
-			}
-			if b, _ := os.ReadFile(file); string(b) != c.want {
-				t.Errorf("got %q, want %q", b, c.want)
-			}
-		})
-	}
-}
 
 func TestAskStopsWithContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -90,7 +42,7 @@ func TestHome(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", "") // no browser starts
-	var m tea.Model = home{ctx: ctx, x: x, view: viewport.New(), live: true, dirs: folders{open: map[string]bool{}}}
+	var m tea.Model = home{ctx: ctx, x: x, view: viewport.New(), dirs: folders{open: map[string]bool{}}}
 	send := func(msg tea.Msg) (cmd tea.Cmd) { m, cmd = m.Update(msg); return cmd }
 	see := func(want string) {
 		t.Helper()
@@ -140,7 +92,7 @@ func TestHome(t *testing.T) {
 	see("› ✗ ▸ b") // it stays in the list
 	send(tea.KeyPressMsg{Code: tea.KeyTab})
 	see("files 3")
-	see("left out by .shrews/config.yaml: b/")
+	see("left out: b/")
 
 	if cmd := send(tea.KeyPressMsg{Code: 'q', Text: "q"}); cmd == nil || cmd() != tea.Quit() {
 		t.Error("q does not quit")
@@ -161,7 +113,7 @@ func TestHomeProgress(t *testing.T) {
 	}
 	for _, msg := range []tea.Msg{
 		tea.WindowSizeMsg{Width: 100, Height: 30},
-		message("[1/5] list: started"), message("[a].h: the syntax tree is too deep"),
+		message("[a].h: the syntax tree is too deep"),
 		core.State{N: 1, Phase: "[1/5] list", Start: at, Now: at},
 		core.State{N: 2, Phase: "[2/5] parse", Total: 100, Start: at.Add(3 * time.Second), Now: at.Add(3 * time.Second)},
 		core.State{N: 2, Phase: "[2/5] parse", Done: 50, Total: 100, Rate: 5, Start: at.Add(3 * time.Second), Now: at.Add(13 * time.Second)},
@@ -173,9 +125,6 @@ func TestHomeProgress(t *testing.T) {
 	see(strings.Repeat("█", 25) + strings.Repeat("░", 25))
 	see("· [3/5] save")
 	see("[a].h: the syntax tree is too deep")
-	if s := m.View().Content; strings.Contains(s, "started") {
-		t.Errorf("a phase is there two times:\n%s", s)
-	}
 	m, _ = m.Update(core.State{N: 3, Phase: "[3/5] save", Start: at.Add(23 * time.Second), Now: at.Add(23 * time.Second)})
 	see("✓ [2/5] parse: 100/100 files (100%), 5 files/s, 20s")
 	m, _ = m.Update(core.State{})

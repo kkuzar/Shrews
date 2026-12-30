@@ -2,14 +2,19 @@ package core
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -27,7 +32,9 @@ type event struct {
 	MS      int64 `json:"ms"`
 	List    int64 `json:"list,omitempty"`  // ms to find the changed files
 	Parse   int64 `json:"parse,omitempty"` // ms to parse and store them
+	Save    int64 `json:"save,omitempty"`  // ms to build the database indexes and commit
 	Text    int64 `json:"text,omitempty"`  // ms to build the text index
+	Mem     int64 `json:"mem,omitempty"`   // MB, the peak of the process
 	Files   int   `json:"files,omitempty"`
 	Changed int   `json:"changed,omitempty"`
 	Failed  int   `json:"failed,omitempty"`  // files that do not parse
@@ -52,6 +59,7 @@ func (x *Index) record(cmd string, e event, start time.Time, err error) {
 		e.Version = major*1e6 + minor*1e3 + patch
 	}
 	e.Cmd, e.MS = max(0, slices.Index(logCmds, cmd)), time.Since(start).Milliseconds()
+	e.Mem = peakMemory() >> 20
 	if err != nil {
 		e.Err = 1
 	}
@@ -79,10 +87,61 @@ func (x *Index) DeleteLog() error {
 	return nil
 }
 
-// Report writes a summary of the log: numbers only, so it is safe to share.
-func (x *Index) Report(w io.Writer) error {
+// count hides the number itself: 123456 -> 10^5.
+func count(n int) string {
+	if n < 10 {
+		return "<10"
+	}
+	return fmt.Sprintf("10^%d", len(strconv.Itoa(n))-1)
+}
+
+// about keeps one digit that is not zero: 0 = not known.
+func about(n float64, unit string) string {
+	if n <= 0 {
+		return "-"
+	}
+	p := math.Pow(10, math.Floor(math.Log10(n)))
+	return fmt.Sprintf("~%.0f%s", max(1, math.Round(n/p)*p), unit)
+}
+
+func aboutMS(ms int64) string {
+	if ms >= 1000 {
+		return about(float64(ms)/1000, " s")
+	}
+	return about(float64(ms), " ms")
+}
+
+// aboutTime is aboutMS for a time that is known, so 0 is fast.
+func aboutTime(ms int64) string {
+	if ms == 0 {
+		return "<1 ms"
+	}
+	return aboutMS(ms)
+}
+
+func aboutBytes(n int64) string {
+	if n >= 1e9 {
+		return about(float64(n)/1e9, " GB")
+	}
+	return about(float64(n)/1e6, " MB")
+}
+
+// tenths rounds a share to 10%.
+func tenths(part, all int) string {
+	return fmt.Sprintf("%.0f%%", 10*math.Round(10*float64(part)/float64(max(1, all))))
+}
+
+// percentile is the nearest rank.
+func percentile[T cmp.Ordered](v []T, pct int) T {
+	v = slices.Sorted(slices.Values(v))
+	return v[(pct*len(v)+99)/100-1]
+}
+
+// Report writes a summary of the index and the log. The numbers of the repository are rounded and there are no names, so it is safe to share.
+func (x *Index) Report(ctx context.Context, w io.Writer) error {
 	p := filepath.Join(x.Root, dirName, logName)
 	groups := map[[2]int64][]event{}
+	var first event // the largest index run
 	for _, f := range []string{p + ".old", p} {
 		b, err := os.ReadFile(f)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -93,46 +152,79 @@ func (x *Index) Report(w io.Writer) error {
 			if json.Unmarshal(l, &e) == nil && e.Cmd >= 0 && e.Cmd < len(logCmds) {
 				k := [2]int64{e.Version, int64(e.Cmd)}
 				groups[k] = append(groups[k], e)
+				if e.Changed > first.Changed {
+					first = e
+				}
 			}
 		}
 	}
-	fmt.Fprintf(w, "shrews report: %s/%s, %d cores. Nothing was sent; copy this text to share it.\n\n", runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
-	t := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintln(t, "version\tcommand\truns\tms p50\tms p95\tlist p95\tparse p95\ttext p95\tfiles\tchanged\tfailed\tskipped\ttokens p50\ttokens p95\tmiss %\tcut %\texact %\terror %\t")
-	keys := make([][2]int64, 0, len(groups))
-	for k := range groups {
-		keys = append(keys, k)
+	var files, defs, refs, names int // max: to count all rows takes too long on a large index
+	if err := x.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM file),(SELECT count(*) FROM def),
+		(SELECT coalesce(max(rowid),0) FROM ref),(SELECT coalesce(max(id),0) FROM name)`).Scan(&files, &defs, &refs, &names); err != nil {
+		return err
 	}
-	slices.SortFunc(keys, func(a, b [2]int64) int { return slices.Compare(a[:], b[:]) })
-	for _, k := range keys {
+	var langs []string
+	rows, err := x.db.QueryContext(ctx, "SELECT CASE lang WHEN '' THEN 'other' ELSE lang END, count(*) FROM file GROUP BY 1 ORDER BY 2 DESC")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var l string // from extLang, so it is never a name from the repository
+		var n int
+		if err := rows.Scan(&l, &n); err != nil {
+			return err
+		}
+		langs = append(langs, l+" "+count(n))
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	size, text := x.sizes()
+	scip := "no"
+	if x.Exact(ctx) {
+		scip = "yes"
+	}
+	fmt.Fprintf(w, `shrews report. Rounded numbers, no names, no paths. Nothing was sent; copy this text to share it.
+
+machine       %s/%s, %d cores, %d GB
+repository    %s files, %s definitions, %s references, %s names
+languages     %s
+index         database %s, text %s, SCIP %s
+largest index list %s, parse %s, save %s, text %s, memory %s
+
+`, runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), totalMemory()>>30, count(files), count(defs), count(refs), count(names), strings.Join(langs, ", "),
+		aboutBytes(size-text), aboutBytes(text), scip, aboutMS(first.List), aboutMS(first.Parse), aboutMS(first.Save), aboutMS(first.Text), aboutBytes(first.Mem<<20))
+	t := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
+	fmt.Fprintln(t, "version\tcommand\truns\tp50\tp95\tcheck p95\tmemory\tfailed\tskipped\ttokens p50\ttokens p95\tnothing found\tcut\texact\terror\t")
+	for _, k := range slices.SortedFunc(maps.Keys(groups), func(a, b [2]int64) int { return slices.Compare(a[:], b[:]) }) {
 		es := groups[k]
-		at := func(pct int, get func(event) int) int { // nearest-rank percentile
-			v := make([]int, len(es))
+		at := func(pct int, get func(event) int64) int64 {
+			v := make([]int64, len(es))
 			for i, e := range es {
 				v[i] = get(e)
 			}
-			slices.Sort(v)
-			return v[(pct*len(v)+99)/100-1]
+			return percentile(v, pct)
 		}
-		share := func(get func(event) int) (n int) {
+		share := func(get func(event) int) string {
+			n := 0
 			for _, e := range es {
-				n += 100 * get(e)
+				n += get(e)
 			}
-			return n / len(es)
+			return tenths(n, len(es))
 		}
-		ms := func(e event) int { return int(e.MS) }
-		tokens := func(e event) int { return e.Tokens }
+		ms := func(e event) int64 { return e.MS }
+		tokens := func(e event) int64 { return int64(e.Tokens) }
 		fmt.Fprintf(t, "%d.%d.%d\t%s\t", k[0]/1e6, k[0]/1e3%1e3, k[0]%1e3, logCmds[k[1]])
-		for _, n := range []int{
-			len(es), at(50, ms), at(95, ms),
-			at(95, func(e event) int { return int(e.List) }), at(95, func(e event) int { return int(e.Parse) }), at(95, func(e event) int { return int(e.Text) }),
-			at(100, func(e event) int { return e.Files }), at(100, func(e event) int { return e.Changed }),
-			at(100, func(e event) int { return e.Failed }), at(100, func(e event) int { return e.Skipped }),
-			at(50, tokens), at(95, tokens),
+		for _, s := range []string{
+			count(len(es)), aboutTime(at(50, ms)), aboutTime(at(95, ms)),
+			aboutMS(at(95, func(e event) int64 { return e.List })), aboutBytes(at(100, func(e event) int64 { return e.Mem << 20 })),
+			count(int(at(100, func(e event) int64 { return int64(e.Failed) }))), count(int(at(100, func(e event) int64 { return int64(e.Skipped) }))),
+			about(float64(at(50, tokens)), ""), about(float64(at(95, tokens)), ""),
 			share(func(e event) int { return e.Miss }), share(func(e event) int { return e.Cut }),
 			share(func(e event) int { return e.Exact }), share(func(e event) int { return e.Err }),
 		} {
-			fmt.Fprintf(t, "%d\t", n)
+			fmt.Fprint(t, s, "\t")
 		}
 		fmt.Fprintln(t)
 	}
