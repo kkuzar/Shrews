@@ -49,15 +49,23 @@ type event struct {
 // logCmds gives each command its number. Add new ones at the end only.
 var logCmds = strings.Fields("other index update scip graph s find show refs calls")
 
+// version is 1002003 for v1.2.3 and 0 for a build that is not a release.
+func (x *Index) version() int64 {
+	var major, minor, patch int64
+	if n, _ := fmt.Sscanf(x.Version, "v%d.%d.%d", &major, &minor, &patch); n < 3 {
+		return 0
+	}
+	return major*1e6 + minor*1e3 + patch
+}
+
+func versionName(v int64) string { return fmt.Sprintf("%d.%d.%d", v/1e6, v/1e3%1e3, v%1e3) }
+
 // record adds one line to the log. A log that cannot be written must not stop an answer.
 func (x *Index) record(cmd string, e event, start time.Time, err error) {
 	if os.Getenv("SHREWS_LOG") == "off" {
 		return
 	}
-	var major, minor, patch int64
-	if n, _ := fmt.Sscanf(x.Version, "v%d.%d.%d", &major, &minor, &patch); n == 3 {
-		e.Version = major*1e6 + minor*1e3 + patch
-	}
+	e.Version = x.version()
 	e.Cmd, e.MS = max(0, slices.Index(logCmds, cmd)), time.Since(start).Milliseconds()
 	e.Mem = peakMemory() >> 20
 	if err != nil {
@@ -185,7 +193,7 @@ func (x *Index) Report(ctx context.Context, w io.Writer) error {
 	if x.Exact(ctx) {
 		scip = "yes"
 	}
-	fmt.Fprintf(w, `shrews report. Rounded numbers, no names, no paths. Nothing was sent; copy this text to share it.
+	fmt.Fprintf(w, `shrews report v%s. Rounded numbers, no names, no paths. Nothing was sent; copy this text to share it.
 
 machine       %s/%s, %d cores, %d GB
 repository    %s files, %s definitions, %s references, %s names
@@ -193,7 +201,9 @@ languages     %s
 index         database %s, text %s, SCIP %s
 largest index list %s, parse %s, save %s, text %s, memory %s
 
-`, runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), totalMemory()>>30, count(files), count(defs), count(refs), count(names), strings.Join(langs, ", "),
+History from the local log. "version" is the version that ran the command.
+
+`, versionName(x.version()), runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), totalMemory()>>30, count(files), count(defs), count(refs), count(names), strings.Join(langs, ", "),
 		aboutBytes(size-text), aboutBytes(text), scip, aboutMS(first.List), aboutMS(first.Parse), aboutMS(first.Save), aboutMS(first.Text), aboutBytes(first.Mem<<20))
 	t := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
 	fmt.Fprintln(t, "version\tcommand\truns\tp50\tp95\tcheck p95\tmemory\tfailed\tskipped\ttokens p50\ttokens p95\tnothing found\tcut\texact\terror\t")
@@ -215,7 +225,7 @@ largest index list %s, parse %s, save %s, text %s, memory %s
 		}
 		ms := func(e event) int64 { return e.MS }
 		tokens := func(e event) int64 { return int64(e.Tokens) }
-		fmt.Fprintf(t, "%d.%d.%d\t%s\t", k[0]/1e6, k[0]/1e3%1e3, k[0]%1e3, logCmds[k[1]])
+		fmt.Fprintf(t, "%s\t%s\t", versionName(k[0]), logCmds[k[1]])
 		for _, s := range []string{
 			count(len(es)), aboutTime(at(50, ms)), aboutTime(at(95, ms)),
 			aboutMS(at(95, func(e event) int64 { return e.List })), aboutBytes(at(100, func(e event) int64 { return e.Mem << 20 })),
