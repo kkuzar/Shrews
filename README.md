@@ -52,8 +52,8 @@ Windows: get the zip from [Releases](https://github.com/kkuzar/Shrews/releases).
 
 ```sh
 cd your-repo
-shrews                        # make or update the index, then show it and its graph
-shrews tui                    # the same, with the progress on the screen and more numbers
+shrews                        # make or update the index
+shrews tui                    # the same on a screen, with all numbers, the graph and the folders
 shrews find parse config file # I do not know the name
 shrews show Store.Open        # the source of one definition
 shrews refs Open              # who uses it, and in which function
@@ -62,7 +62,7 @@ shrews s 'func.*Open lang:go' # text or regex search
 shrews graph                  # the relationship view in your browser
 ```
 
-`shrews` without a command needs a terminal. In a script, use `shrews index`. The screen has two pages: the state of the index, and the folders with their connections. Press `g` for the full graph in your browser, `r` to update and `q` to quit.
+`shrews` without a command needs a terminal. In a script, use `shrews index`. It prints a short result and ends; `shrews tui` opens the screen.
 
 ### The screen: `shrews tui`
 
@@ -87,7 +87,7 @@ shrews graph                  # the relationship view in your browser
 
 ### Progress
 
-`shrews index` prints its progress on stderr. On a terminal, one line changes in place. In a log, there is a new line each 10 seconds:
+`shrews index` prints its progress on stderr. On a terminal, one line changes in place and goes away at the end. In a log, there is a new line each 10 seconds:
 
 ```
 shrews: [2/5] parse: started
@@ -120,7 +120,7 @@ internal/core/store.go
     180 db, err := openDB(filepath.Join(x.Root, dirName, "lock.db"), timeout)
 ```
 
-The index is in `.shrews/`. That folder ignores itself in Git. On a terminal, `shrews` and `shrews index` also offer one time to add it to your `.gitignore`. Before each answer, Shrews reads the changed files again, so an answer is never older than your last save.
+The index is in `.shrews/`. That folder ignores itself in Git. Before each answer, Shrews reads the changed files again, so an answer is never older than your last save.
 
 `shrews clean` deletes the index, the graph data, the SCIP data and the local log of the repository. It keeps your settings in `.shrews/config.yaml`, it does not touch your source code, and it stops if another process updates the index. The next question or `shrews index` makes a new index.
 
@@ -150,7 +150,7 @@ You can also import a file: `shrews scip index.scip`.
 
 ## Choose what is in the index
 
-Shrews never indexes what `.gitignore` ignores. This is also true for folders without Git.
+Shrews does not index what `.gitignore` ignores, also in folders without Git. It also leaves out `node_modules/`, `.venv/` and `__pycache__/`. To read one package, add it: `shrews index -add node_modules/react`.
 
 For yourself, with flags. The choice stays until you change it:
 
@@ -158,6 +158,7 @@ For yourself, with flags. The choice stays until you change it:
 shrews index src lib                  # only these folders
 shrews index -only 'pkg/**/*.go'      # only this pattern
 shrews index -exclude third_party -exclude '*.pb.go'
+shrews index -add node_modules/react   # also this folder, when Git ignores it
 shrews index -all                     # all files again
 ```
 
@@ -172,7 +173,7 @@ exclude:
 max-size: 2MB
 ```
 
-The patterns have the format of `.gitignore`, and the last pattern that matches decides. `shrews index` names the folders that this file leaves out. `shrews index -only .vscode` puts such a folder in the index. The page Folders of `shrews tui` changes the file for you: space puts a folder in or leaves it out, then `r` updates the index.
+The patterns have the format of `.gitignore`, and the last pattern that matches decides. `shrews status` names the folders that are left out. `"!node_modules/"` in the list `exclude` brings back a folder that only Shrews leaves out, not Git. `shrews index -only .vscode` puts such a folder in the index. The page Folders of `shrews tui` changes the file for you: space puts a folder in or leaves it out, then `r` updates the index.
 
 For the full team, in a `.shrewsrc` file in the root of the repository:
 
@@ -250,7 +251,9 @@ After that, a question takes about 0.1 s for FFmpeg and 0.6 s for Linux. For Unr
 
 ## Help to improve Shrews
 
-`shrews report` prints speed and hit rates from a local log. The log has only numbers, such as times and counts, and Shrews never sends it. `shrews report -delete` removes it, and `SHREWS_LOG=off` stops it.
+`shrews report -bench >> shrews.txt` writes the speed, the memory and the hit rates on your repository. Read the file, then put it in an issue. It is made for private code: counts are powers of ten, other numbers have one digit, and there is no name, path or unknown file type in it. Shrews never sends it.
+
+Without `-bench`, the report has only the numbers of your earlier work. With it, Shrews also checks for changed files and then asks its own questions for at most 60 s. The numbers come from a local log. `shrews report -delete` removes the log, and `SHREWS_LOG=off` stops it.
 
 ## Develop
 
