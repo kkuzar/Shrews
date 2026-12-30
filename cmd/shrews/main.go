@@ -64,6 +64,7 @@ graph [FOCUS]     open the relationship view. -level dir|file|symbol -depth N -l
                   -html FILE writes one page to share, -json writes the data, -no-open does not start a browser
 mcp               run an MCP server on stdin and stdout
 agents            print the instructions to put in CLAUDE.md or AGENTS.md
+                  -install writes them for all repositories: ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md
 version
 
 `
@@ -114,8 +115,15 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 		fmt.Fprintln(out, "shrews", versionText())
 		return nil
 	case "agents":
-		fmt.Fprintf(out, agents, "shrews "+strings.ReplaceAll(core.Usage, "\n", "\nshrews "), core.Labels)
-		return nil
+		text := fmt.Sprintf(agents, "shrews "+strings.ReplaceAll(core.Usage, "\n", "\nshrews "), core.Labels)
+		switch strings.Join(args, " ") {
+		case "":
+			fmt.Fprint(out, text)
+			return nil
+		case "-install":
+			return installAgents(out, text)
+		}
+		return errors.New("`shrews agents` has the option -install only")
 	case "", "tui", "s", "search", "find", "show", "refs", "calls", "index", "scip", "status", "graph", "mcp", "report", "clean", "--clean":
 	default:
 		return fmt.Errorf("unknown command %q; see `shrews help`", cmd)
@@ -264,7 +272,7 @@ func result(st core.Stats, took time.Duration, note string, exact bool) string {
 	s := "✓ Ready" + size + warn + `
   Ask      shrews find WORDS
   Explore  shrews tui         graph, source, folders and numbers
-  Agents   shrews agents >> CLAUDE.md
+  Agents   shrews agents -install     for Claude Code and Codex
 `
 	if !exact {
 		s += "\n! Uses are matched by name. For compiler data: shrews scip\n"

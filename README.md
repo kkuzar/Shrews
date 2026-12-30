@@ -202,7 +202,8 @@ A file must pass the flags, `.shrewsrc` and `.shrews/config.yaml`. While the ind
 Command line. This adds short instructions:
 
 ```sh
-shrews agents >> CLAUDE.md    # or AGENTS.md
+shrews agents -install        # Claude Code and Codex, for all repositories
+shrews agents >> CLAUDE.md    # or AGENTS.md, for one repository
 ```
 
 MCP over stdio. It has one tool, and one call can hold several questions:
