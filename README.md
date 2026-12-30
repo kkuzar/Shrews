@@ -190,7 +190,7 @@ Without `max-size`, the limit is 2 MB. `shrews status -skipped` lists the files 
 | Key of `config.yaml` | Type | Without it |
 | --- | --- | --- |
 | `include` | list of patterns | all files |
-| `exclude` | list of patterns; `!` brings something back | nothing is left out |
+| `exclude` | list of patterns; `!` brings something back | only installed packages are left out |
 | `max-size` | a number of MB, such as `5MB` or `0.5` | 2MB |
 
 An unknown key is an error. `max-size` in `.shrewsrc` is stronger than in `config.yaml`. The [reference](https://kkuzar.github.io/Shrews/#reference) has all rules, the files in `.shrews/`, and the formats of `graph -json` and MCP.
