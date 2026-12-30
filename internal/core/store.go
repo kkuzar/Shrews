@@ -340,6 +340,7 @@ func (x *Index) read(f fileInfo, keep bool) *parsed {
 // Stats tells what an update did.
 type Stats struct {
 	Files, Updated, Removed, Failed, TooLarge int
+	Out                                       int // number of names in Ignored, before it was cut
 	MaxSize                                   int64
 	Ignored                                   string // folders and files that LocalConfig leaves out
 }
@@ -452,14 +453,14 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 		}
 	}
 	e.List = time.Since(start).Milliseconds()
-	st = Stats{Files: len(l.files), Updated: len(c.todo), Removed: len(c.gone), TooLarge: len(l.tooLarge), MaxSize: l.max, Ignored: ignoredText(l.ignored)}
+	st = Stats{Files: len(l.files), Updated: len(c.todo), Removed: len(c.gone), TooLarge: len(l.tooLarge), MaxSize: l.max, Out: len(l.ignored), Ignored: ignoredText(l.ignored)}
 	x.folders = l.folders
-	if full && st.Ignored != "" {
-		x.Log("not in the index, because of %s: %s", LocalConfig, st.Ignored)
+	if full && st.Out > 0 && x.Live == nil {
+		x.Log("left out: %d folders and files, see `shrews status`", st.Out)
 	}
 	var tb *textBuild
 	if len(c.todo)+len(c.gone) > 0 {
-		if len(c.todo) > maxOverlay {
+		if len(c.todo) > maxOverlay && x.Live == nil {
 			x.Log("indexing %d files in %s", len(c.todo), x.Root)
 		}
 		if c.text && len(c.todo) == len(l.files) { // a first build: read each file one time for both indexes

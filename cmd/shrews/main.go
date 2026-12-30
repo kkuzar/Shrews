@@ -35,7 +35,7 @@ const help = `shrews: small, exact answers about code, for AI agents and people
 
 Usage: shrews [-C DIR] [COMMAND]
 
-Without a command, on a terminal: make or update the index, then show it and its graph.
+Without a command, on a terminal: make or update the index, and tell what to do next.
 
 Questions (the first one makes the index; changed files are always read again)
 %s
@@ -176,11 +176,6 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 	if cmd == "mcp" {
 		return serveMCP(ctx, x, in, out)
 	}
-	if tty && (cmd == "" || cmd == "tui" || cmd == "index") {
-		if err := offerIgnore(ctx, root, in, out); err != nil {
-			return err
-		}
-	}
 	if cmd == "index" {
 		if err := setScope(ctx, x, args); err != nil {
 			return err
@@ -202,7 +197,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 		}
 	}
 	if cmd == "tui" {
-		return runHome(ctx, x, in, out, true)
+		return runHome(ctx, x, in, out)
 	}
 	t := time.Now()
 	st, err := x.Update(ctx, cmd == "" || cmd == "index" || cmd == "scip")
@@ -211,11 +206,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 	}
 	switch cmd {
 	case "", "index":
-		fmt.Fprintf(out, "%d files: %d updated, %d removed, %d not parsed, in %s%s\n%s", st.Files, st.Updated, st.Removed, st.Failed, time.Since(t).Round(time.Millisecond), x.Note(ctx), st.Skipped())
-		if cmd == "" {
-			return runHome(ctx, x, in, out, false)
+		if isTerminal(out) {
+			fmt.Fprint(out, result(st, time.Since(t), x.Note(ctx), x.Exact(ctx)))
+			return emptyScope(ctx, x, st, out)
 		}
-		return nil
+		fmt.Fprintf(out, "%d files: %d updated, %d removed, %d not parsed, in %s%s\n%s", st.Files, st.Updated, st.Removed, st.Failed, time.Since(t).Round(time.Millisecond), x.Note(ctx), st.Skipped())
+		return emptyScope(ctx, x, st, out)
 	case "scip":
 		if len(args) > 0 {
 			return x.ImportSCIP(ctx, args...)
@@ -223,12 +219,71 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 		return x.RunIndexers(ctx)
 	case "status":
 		s, err := x.Status(ctx)
+		if st.Out > 0 {
+			s += "left out: " + st.Ignored + "\n"
+		}
 		fmt.Fprint(out, s)
+		if isTerminal(out) {
+			fmt.Fprintln(log, "Explore: shrews tui, or shrews graph")
+		}
 		return err
 	case "graph":
 		return graph(ctx, x, args, out)
 	}
-	return x.Run(ctx, out, append([]string{cmd}, args...))
+	err = x.Run(ctx, out, append([]string{cmd}, args...))
+	if err == nil && (cmd == "refs" || cmd == "calls") && isTerminal(out) {
+		if ds, _ := x.Lookup(ctx, args[0]); len(ds) > 0 {
+			fmt.Fprintln(log, "See the graph: shrews graph", args[0])
+		}
+	}
+	return err
+}
+
+// result tells about an update on a terminal.
+func result(st core.Stats, took time.Duration, note string, exact bool) string {
+	unit := time.Millisecond
+	if took >= time.Minute {
+		unit = time.Second
+	} else if took >= time.Second {
+		unit = 100 * time.Millisecond
+	}
+	size := fmt.Sprintf("  %d files, %s%s\n", st.Files, took.Round(unit), note)
+	warn := ""
+	if st.Failed > 0 {
+		warn += fmt.Sprintf("! %d files do not parse; only the text search has them\n", st.Failed)
+	}
+	if s := st.Skipped(); s != "" {
+		warn += "! " + s
+	}
+	if st.Updated+st.Removed == 0 {
+		return "✓ Up to date" + size + warn + "  shrews tui · shrews help\n"
+	}
+	if st.Out > 0 {
+		warn += fmt.Sprintf("  left out: %d folders and files, see shrews status\n", st.Out)
+	}
+	s := "✓ Ready" + size + warn + `
+  Ask      shrews find WORDS
+  Explore  shrews tui         graph, source, folders and numbers
+  Agents   shrews agents >> CLAUDE.md
+`
+	if !exact {
+		s += "\n! Uses are matched by name. For compiler data: shrews scip\n"
+	}
+	return s
+}
+
+// emptyScope explains an index without files: -only does not find what Git ignores.
+func emptyScope(ctx context.Context, x *core.Index, st core.Stats, out io.Writer) error {
+	_, s, err := x.Scope(ctx)
+	if err != nil || st.Files > 0 {
+		return err
+	}
+	for _, p := range s.Include {
+		if exists(x.Root, p) {
+			fmt.Fprintf(out, "! -only %s finds no file: Git or a rule leaves it out. To index it: shrews index -all -add %s\n", p, p)
+		}
+	}
+	return nil
 }
 
 // connect sends the messages and the progress of x to w. width is nil when w is not a terminal.

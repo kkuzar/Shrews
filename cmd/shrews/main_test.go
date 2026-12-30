@@ -222,3 +222,79 @@ func TestClean(t *testing.T) {
 		t.Errorf("damaged lock file: %v", err)
 	}
 }
+
+func TestTerminal(t *testing.T) {
+	dir, in := repo(t), strings.NewReader("y\n")
+	var out, log bytes.Buffer
+	old := isTerminal
+	isTerminal = func(v any) bool { return v == any(in) || v == any(&out) }
+	t.Cleanup(func() { isTerminal = old })
+	ask := func(args string) (string, string) {
+		t.Helper()
+		out.Reset()
+		log.Reset()
+		if err := run(t.Context(), append([]string{"-C", dir}, strings.Fields(args)...), in, &out, &log); err != nil {
+			t.Fatalf("%s: %v", args, err)
+		}
+		return out.String(), log.String()
+	}
+	for _, c := range []struct{ args, out, log string }{
+		{"", "✓ Ready  1 files, ", ""}, {"", "✓ Up to date  1 files, ", ""}, {"index", "✓ Up to date", ""},
+		{"index -exclude zzz", "(the index is partial: without zzz)", ""}, {"index -all", "✓", ""},
+		{"status", "files 1", "Explore: shrews tui"},
+		{"refs Beta", "in Alpha", "See the graph: shrews graph Beta"}, {"calls Beta", "called by 1", "See the graph: shrews graph Beta"},
+		{"show Beta", "func Beta", ""}, {"refs nothing", "no use", ""},
+	} {
+		o, l := ask(c.args)
+		if !strings.Contains(o, c.out) || !strings.Contains(l, c.log) || c.log == "" && strings.Contains(l, "graph") {
+			t.Errorf("%q: %s\n%s", c.args, o, l)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(dir, ".shrews", "log.jsonl"))
+	if n := bytes.Count(b, []byte(`"cmd":1,`)); err != nil || n != 5 {
+		t.Errorf("%d updates for 5 commands, %v", n, err)
+	}
+	isTerminal = func(any) bool { return false }
+	if _, l := ask("refs Beta"); strings.Contains(l, "graph") {
+		t.Errorf("a hint in a pipe: %s", l)
+	}
+	if o, _ := ask("index"); !strings.HasPrefix(o, "1 files: 0 updated") {
+		t.Errorf("a pipe: %s", o)
+	}
+}
+
+func TestResult(t *testing.T) {
+	s := result(core.Stats{Files: 9, Updated: 9, Failed: 1, TooLarge: 2, MaxSize: 2 << 20, Out: 3}, 369*time.Second, "", false)
+	for _, want := range []string{"✓ Ready  9 files, 6m9s\n", "! 1 files do not parse", "! 2 files are larger", "left out: 3 folders and files", "shrews tui", "shrews scip"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in %s", want, s)
+		}
+	}
+	if s := result(core.Stats{Removed: 1}, 1234*time.Millisecond, "", true); !strings.Contains(s, "0 files, 1.2s\n") || strings.Contains(s, "scip") {
+		t.Error(s)
+	}
+}
+
+func TestIndexAdd(t *testing.T) {
+	dir := repo(t)
+	if err := os.MkdirAll(filepath.Join(dir, "lib", "p"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{".gitignore": "lib\n", "lib/p/i.js": "x"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct{ args, want string }{
+		{"index", "2 files"}, {"index -only lib", "! -only lib finds no file"}, {"index -only none", "0 files"},
+		{"index -all -add lib/p", "3 files"}, {"index -add lib/p", "3 files"}, {"index -only a.go", "2 files"}, {"index -all", "2 files"},
+	} {
+		var out bytes.Buffer
+		if err := run(t.Context(), append([]string{"-C", dir}, strings.Fields(c.args)...), nil, &out, io.Discard); err != nil || !strings.Contains(out.String(), c.want) {
+			t.Errorf("%s: %v, no %q in %s", c.args, err, c.want, &out)
+		}
+	}
+	if err := run(t.Context(), []string{"-C", dir, "index", "-add", ".."}, nil, io.Discard, io.Discard); err == nil {
+		t.Error("a folder outside the repository gives no error")
+	}
+}

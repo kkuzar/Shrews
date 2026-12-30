@@ -110,16 +110,17 @@ func (p *progress) begin(phase, total int) {
 	p.now = State{PID: os.Getpid(), N: phase + 1, Phase: fmt.Sprintf("[%d/%d] %s", phase+1, len(Phases), Phases[phase]), Total: int64(total), Start: t, Now: t}
 	p.recent, p.logged = []sample{{t, 0}}, t
 	p.save()
-	if !p.quiet {
+	switch {
+	case p.quiet:
+	case p.x.Live != nil:
+		p.x.Live(p.now)
+	default:
 		p.x.Log("%s: started", p.now.Phase)
-		if p.x.Live != nil {
-			p.x.Live(p.now)
-		}
 	}
 }
 
 func (p *progress) end() {
-	if !p.quiet && p.now.Phase != "" {
+	if !p.quiet && p.x.Live == nil && p.now.Phase != "" {
 		p.x.Log("%s: done in %s", p.now.Phase, clock(time.Since(p.now.Start)))
 	}
 }

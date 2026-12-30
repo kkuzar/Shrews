@@ -2,15 +2,11 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -22,7 +18,7 @@ import (
 	"github.com/kkuzar/Shrews/internal/core"
 )
 
-func isTerminal(v any) bool {
+var isTerminal = func(v any) bool { // a test replaces it
 	f, ok := v.(*os.File)
 	return ok && term.IsTerminal(f.Fd())
 }
@@ -48,42 +44,14 @@ func exists(root, name string) bool {
 	return err == nil
 }
 
-// offerIgnore asks one time if .gitignore must name the index folder.
-func offerIgnore(ctx context.Context, root string, in io.Reader, out io.Writer) error {
-	const no = ".shrews/no-gitignore" // the user said no
-	var exit *exec.ExitError
-	// Without a / at the end: with it, Git also reads .shrews/.gitignore.
-	err := exec.CommandContext(ctx, "git", "-C", root, "check-ignore", "-q", ".shrews").Run()
-	if !errors.As(err, &exit) || exit.ExitCode() != 1 || exists(root, no) { // 1 = not ignored; other codes: no repository
-		return nil
-	}
-	yes := ask(ctx, in, out, "Git does not see .shrews/, because the folder ignores itself. Add it to .gitignore too?")
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if !yes {
-		return os.WriteFile(filepath.Join(root, no), nil, 0o644)
-	}
-	file := filepath.Join(root, ".gitignore")
-	old, err := os.ReadFile(file)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if len(old) > 0 && !bytes.HasSuffix(old, []byte("\n")) {
-		old = append(old, '\n')
-	}
-	return os.WriteFile(file, append(old, ".shrews/\n"...), 0o644)
-}
-
-// home is the screen of `shrews tui`, and of `shrews` without a command.
+// home is the screen of `shrews tui`.
 type home struct {
 	ctx   context.Context
 	x     *core.Index
 	view  viewport.Model
 	pages [2]string // see tabs
 	page  int
-	live  bool         // `shrews tui`: with the progress and all numbers
-	busy  bool         // an update runs, and live
+	busy  bool         // an update runs
 	steps []core.State // the phases of the last update
 	runs  bool         // the last one of steps still runs
 	log   []string     // the last messages
@@ -92,16 +60,9 @@ type home struct {
 	url   string // of the graph server, after the first use
 }
 
-var tabs = []string{"Index", "Graph", "Folders"} // Folders only if live
+var tabs = []string{"Index", "Graph", "Folders"}
 
 const foldersPage = 2
-
-func (h home) tabs() []string {
-	if h.live {
-		return tabs
-	}
-	return tabs[:foldersPage]
-}
 
 type loaded struct {
 	pages [2]string
@@ -111,22 +72,14 @@ type loaded struct {
 
 type message string
 
-var phaseLine = regexp.MustCompile(`^\[\d+/\d+\] `)
-
-// runHome shows the screen until the user leaves it. With live = false the index is ready.
-func runHome(ctx context.Context, x *core.Index, in io.Reader, out io.Writer, live bool) error {
+// runHome shows the screen until the user leaves it.
+func runHome(ctx context.Context, x *core.Index, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel() // stops the update, then x.Close waits for its end
-	h := home{ctx: ctx, x: x, view: viewport.New(), live: live, busy: live, dirs: folders{open: map[string]bool{}}}
-	if !live {
-		h.note = "reading the graph…"
-	}
+	h := home{ctx: ctx, x: x, view: viewport.New(), busy: true, dirs: folders{open: map[string]bool{}}}
 	p := tea.NewProgram(h, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out))
-	x.Log, x.Live = func(string, ...any) {}, nil // they would write over the screen
-	if live {
-		x.Log = func(f string, a ...any) { p.Send(message(fmt.Sprintf(f, a...))) }
-		x.Live = func(s core.State) { p.Send(s) }
-	}
+	x.Log = func(f string, a ...any) { p.Send(message(fmt.Sprintf(f, a...))) }
+	x.Live = func(s core.State) { p.Send(s) }
 	m, err := p.Run()
 	if m, ok := m.(home); ok && m.busy {
 		fmt.Fprintln(out, "stopping the update; Ctrl+C stops it at once")
@@ -148,13 +101,11 @@ func (h home) load() tea.Msg {
 	if err != nil {
 		return loaded{err: err}
 	}
-	var dirs []core.Folder
-	if h.live {
-		if dirs, err = h.x.Folders(); err != nil {
-			return loaded{err: err}
-		}
-		status = summary(st, g, time.Since(t)) + status
+	dirs, err := h.x.Folders()
+	if err != nil {
+		return loaded{err: err}
 	}
+	status = summary(st, g, time.Since(t)) + status
 	return loaded{pages: [2]string{status, draw(g)}, dirs: dirs}
 }
 
@@ -179,7 +130,7 @@ func summary(st core.Stats, g *core.Graph, took time.Duration) string {
 		s += fmt.Sprintf("✓ graph  %d folders, %d connections%s: %d exact, %d syntax\n", len(g.Nodes), len(g.Edges), more, exact, len(g.Edges)-exact)
 	}
 	if st.Ignored != "" {
-		s += "✗ left out by " + core.LocalConfig + ": " + st.Ignored + "\n"
+		s += "✗ left out: " + st.Ignored + "\n"
 	}
 	if t := st.Skipped(); t != "" {
 		s += "! " + t
@@ -282,10 +233,8 @@ func (h home) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return h, nil
 	case message:
-		if !phaseLine.MatchString(string(msg)) { // the list has the phases
-			h.log = append(h.log, string(msg))
-			h.log = h.log[max(0, len(h.log)-8):]
-		}
+		h.log = append(h.log, string(msg))
+		h.log = h.log[max(0, len(h.log)-8):]
 		return h, nil
 	case loaded:
 		h.busy = false
@@ -315,7 +264,7 @@ func (h home) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "q", "esc", "ctrl+c":
 			return h, tea.Quit
 		case "tab":
-			h.page = (h.page + 1) % len(h.tabs())
+			h.page = (h.page + 1) % len(tabs)
 			h.show()
 			h.view.GotoTop()
 			return h, nil
@@ -323,7 +272,7 @@ func (h home) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if h.busy {
 				return h, nil
 			}
-			h.busy, h.note, h.steps, h.log = h.live, "updating…", nil, nil
+			h.busy, h.note, h.steps, h.log = true, "updating…", nil, nil
 			return h, h.load
 		case "g":
 			if h.url == "" {
@@ -352,7 +301,7 @@ func (h *home) show() {
 
 func (h home) View() tea.View {
 	bar := lipgloss.NewStyle().Bold(true).Render("shrews ")
-	for i, t := range h.tabs() {
+	for i, t := range tabs {
 		bar += lipgloss.NewStyle().Padding(0, 1).Reverse(i == h.page).Render(t)
 	}
 	help := "tab page · ↑↓ scroll · g graph in the browser · r update · q quit"
