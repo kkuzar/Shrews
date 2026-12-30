@@ -148,8 +148,8 @@ shrews refs Close           <span lang="en"># who uses it, and where</span><span
 shrews calls Index.Text     <span lang="en"># calls and callers</span><span lang="zh"># 它调用谁，谁调用它</span>
 shrews s 'Open.*err lang:go' <span lang="en"># text or regex</span><span lang="zh"># 文本或正则</span>
 shrews graph                <span lang="en"># the graph in your browser</span><span lang="zh"># 在浏览器里看图</span></pre>
-<p class="note" lang="en"><code>shrews</code> alone opens a screen in the terminal: <code>g</code> opens the graph, <code>r</code> updates, <code>q</code> quits. <code>shrews report</code> prints speed and hit rates from a local log. The log has only numbers and is never sent.</p>
-<p class="note" lang="zh">只输入 <code>shrews</code> 会在终端里打开一个界面：<code>g</code> 看图，<code>r</code> 更新，<code>q</code> 退出。<code>shrews report</code> 用本地日志显示速度和命中率。日志只有数字，从不上传。</p>
+<p class="note" lang="en"><code>shrews</code> alone makes or updates the index and ends. <code>shrews tui</code> opens the screen with the graph. <code>node_modules</code> stays out; <code>shrews index -add node_modules/react</code> adds one package. <code>shrews report -bench</code> measures Shrews on your repository and prints rounded numbers without names or paths. Nothing is sent.</p>
+<p class="note" lang="zh">只输入 <code>shrews</code> 会建立或更新索引，然后结束。<code>shrews tui</code> 打开带关系图的界面。<code>node_modules</code> 默认不索引；<code>shrews index -add node_modules/react</code> 加上一个包。<code>shrews report -bench</code> 在你的仓库上测量 Shrews，只打印取整的数字，没有名字和路径。从不上传。</p>
 <h3><span lang="en">Connect an agent</span><span lang="zh">连接 agent</span></h3>
 <div class="cmd"><code>shrews agents >> CLAUDE.md</code><button type="button" class="cp"><span lang="en">Copy</span><span lang="zh">复制</span></button></div>
 <div class="cmd"><code>claude mcp add shrews -- shrews mcp</code><button type="button" class="cp"><span lang="en">Copy</span><span lang="zh">复制</span></button></div>
@@ -384,12 +384,12 @@ max-size 5MB</pre>
 <ul lang="en">
 <li><b>The Go port of tree-sitter is not 100% equal to the C version.</b> On about 3,850 real files it did not crash, and 14 languages gave the same definitions. C#, Kotlin, Swift and TypeScript had small differences. PHP, Scala and Zig had fewer than four sample files, and Dart had none.</li>
 <li><b>19 languages and assembly.</b> Bash, C, C++, C#, Dart, Go, Java, JavaScript, Kotlin, Lua, PHP, Python, Ruby, Rust, Scala, Swift, TSX, TypeScript, Zig. All other text files get text search.</li>
-<li><b>v0.3 is new.</b> Please <a href="https://github.com/kkuzar/Shrews/issues">report problems</a>.</li>
+<li><b>v0.4 is new.</b> Please <a href="https://github.com/kkuzar/Shrews/issues">report problems</a>.</li>
 </ul>
 <ul lang="zh">
 <li><b>Go 版 tree-sitter 和 C 版不是 100% 相同。</b>我们用约 3,850 个真实文件比较：没有崩溃，14 种语言的定义完全相同；C#、Kotlin、Swift、TypeScript 有少量差别。PHP、Scala、Zig 的样本不到 4 个文件，Dart 没有样本。</li>
 <li><b>19 种语言，加汇编。</b>Bash、C、C++、C#、Dart、Go、Java、JavaScript、Kotlin、Lua、PHP、Python、Ruby、Rust、Scala、Swift、TSX、TypeScript、Zig。其他文本文件可以做文本搜索。</li>
-<li><b>v0.3 很新。</b>有问题请<a href="https://github.com/kkuzar/Shrews/issues">告诉我们</a>。</li>
+<li><b>v0.4 很新。</b>有问题请<a href="https://github.com/kkuzar/Shrews/issues">告诉我们</a>。</li>
 </ul>
 </div>
 </div>
