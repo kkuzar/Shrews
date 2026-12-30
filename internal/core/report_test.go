@@ -71,7 +71,7 @@ func TestLogHasOnlyNumbers(t *testing.T) {
 		}
 	}
 	r := report(t, x)
-	has(t, r, "1.2.3", "refs", "calls")
+	has(t, r, "shrews report v1.2.3. Rounded", "refs", "calls")
 	if err := x.Bench(t.Context(), &bytes.Buffer{}, time.Minute); err == nil {
 		t.Error("a bad configuration gives no error in the bench")
 	}
@@ -129,7 +129,7 @@ func TestLogValues(t *testing.T) {
 	if fileExists(p) || fileExists(p+".old") {
 		t.Error("DeleteLog leaves a file")
 	}
-	hasNot(t, report(t, x), "1.2.3")
+	hasNot(t, report(t, x), " 1.2.3", " show ") // no row; the first line has v1.2.3
 }
 
 func TestRounding(t *testing.T) {
