@@ -796,7 +796,10 @@ func (x *Index) Status(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s += fmt.Sprintf("left out by %s: %s\n", LocalConfig, strings.Join(local.Exclude, " "))
+	s += fmt.Sprintf("left out by default: %s\nleft out by %s: %s\n", strings.Join(builtin, " "), LocalConfig, strings.Join(local.Exclude, " "))
+	if len(flags.Add) > 0 {
+		s += fmt.Sprintf("added by shrews index -add: %s\n", strings.Join(flags.Add, " "))
+	}
 	for from, sc := range map[string]Scope{ConfigName: conf, "shrews index": flags} {
 		if sc.String() != "" {
 			s += fmt.Sprintf("partial index (%s): %s\n", from, sc)

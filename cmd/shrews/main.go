@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -40,10 +41,11 @@ Questions (the first one makes the index; changed files are always read again)
 %s
 
 Index
-index             make or update the index in .shrews/. It skips what .gitignore ignores.
+index             make or update the index in .shrews/. It skips what .gitignore ignores, and node_modules/.
                   -only PATH      index only this folder or pattern (repeat it for more)
                   -exclude PATH   leave this folder or pattern out (repeat it for more)
-                  -all            forget -only and -exclude. Without flags, the last choice stays.
+                  -add PATH       also index this folder or file when Git ignores it: -add node_modules/react
+                  -all            forget -only, -exclude and -add. Without flags, the last choice stays.
                   A .shrewsrc file in the root does the same for the full team. Its lines are:
                   include src/ | exclude *.gen.go | max-size 5MB (default: 2MB)
                   .shrews/config.yaml is for you only; it leaves out .*/ (not .github/) and graphify-out/
@@ -263,19 +265,35 @@ func (l *list) String() string     { return strings.Join(*l, " ") }
 func (l *list) Set(s string) error { *l = append(*l, s); return nil }
 
 func setScope(ctx context.Context, x *core.Index, args []string) error {
-	var only, exclude list
+	var only, exclude, add list
 	f := flag.NewFlagSet("index", flag.ContinueOnError)
 	f.Var(&only, "only", "index only this folder or pattern")
 	f.Var(&exclude, "exclude", "leave this folder or pattern out")
-	all := f.Bool("all", false, "forget -only and -exclude")
+	f.Var(&add, "add", "also index this folder or file, when Git ignores it")
+	all := f.Bool("all", false, "forget -only, -exclude and -add")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
 	only = append(only, f.Args()...) // `shrews index src lib` is the same as -only src -only lib
-	if len(only)+len(exclude) == 0 && !*all {
+	if len(only)+len(exclude)+len(add) == 0 && !*all {
 		return nil
 	}
-	return x.SetScope(ctx, core.Scope{Include: only, Exclude: exclude})
+	_, s, err := x.Scope(ctx)
+	if err != nil {
+		return err
+	}
+	if *all {
+		s = core.Scope{}
+	}
+	if len(only)+len(exclude) > 0 {
+		s.Include, s.Exclude = only, exclude
+	}
+	for _, p := range add {
+		if !slices.Contains(s.Add, p) {
+			s.Add = append(s.Add, p)
+		}
+	}
+	return x.SetScope(ctx, s)
 }
 
 func versionText() string {
