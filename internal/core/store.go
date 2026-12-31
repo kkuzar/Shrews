@@ -441,6 +441,11 @@ func (x *Index) diff(ctx context.Context, full bool) (c change, l *lister, err e
 		return c, nil, err
 	}
 	c.todo = maps.Clone(l.files)
+	// Indexes built before Rust module declarations were recognized need one reparse.
+	var modules bool
+	if err := x.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM meta WHERE k='rustModules')").Scan(&modules); err != nil {
+		return c, nil, err
+	}
 	rows, err := x.db.QueryContext(ctx, "SELECT id, path, size, mtime, hash, zok, err FROM file")
 	if err != nil {
 		return c, nil, err
@@ -455,6 +460,10 @@ func (x *Index) diff(ctx context.Context, full bool) (c change, l *lister, err e
 			return c, nil, err
 		}
 		now, ok := l.files[f.path]
+		if !modules && strings.HasSuffix(f.path, ".rs") {
+			c.gone = append(c.gone, f.id)
+			continue
+		}
 		same := ok && now.size == f.size && now.mtime == f.mtime
 		if same && strings.HasPrefix(msg, readError) { // a change of permissions does not change the time
 			if h, err := os.Open(x.path(f.path)); err == nil {
@@ -708,7 +717,7 @@ func (x *Index) apply(ctx context.Context, pr *progress, tb *textBuild, c change
 	if err := w.words.commit(); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec("INSERT INTO meta VALUES('gen',1) ON CONFLICT(k) DO UPDATE SET v=v+1; INSERT OR REPLACE INTO meta VALUES('words',?)",
+	if _, err := tx.Exec("INSERT OR IGNORE INTO meta VALUES('rustModules',1); INSERT INTO meta VALUES('gen',1) ON CONFLICT(k) DO UPDATE SET v=v+1; INSERT OR REPLACE INTO meta VALUES('words',?)",
 		fmt.Sprint(w.words.file, " ", w.words.n)); err != nil {
 		return 0, err
 	}

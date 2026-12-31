@@ -65,6 +65,8 @@ shrews merge                  # what a merge of the base branch breaks
 
 `shrews` without a command needs a terminal. In a script, use `shrews index`. It prints a short result and ends; `shrews tui` opens the screen.
 
+`shrews s 'struct Alpha|trait Beta'` keeps spaces in the regex. If nothing matches, Shrews tries the terms separately in the same file. An invalid regex such as `fn new(` becomes literal text. Shrews reports either fallback. Use double quotes inside the query for an exact phrase.
+
 ### The screen: `shrews tui`
 
 [See each page as a recording.](https://kkuzar.github.io/Shrews/docs.html#tutorials)

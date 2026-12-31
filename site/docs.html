@@ -143,7 +143,7 @@ def internal/core/store.go:237-241 func (x *Index) Close() error
 ! 3 definitions have the name Close; the type is not checked. Exact: shrews scip
 …</pre></div>
 <div class="tut"><div><h3><span lang="en">Search text, also in Markdown and HTML</span><span lang="zh">搜索文本，也包括 Markdown 和 HTML</span></h3>
-<p lang="en"><code>s</code> takes text or a regular expression. Filters: <code>file:PATH</code>, <code>-file:PATH</code>, <code>lang:go</code>, <code>case:yes</code>, and quotes for an exact phrase.</p><p lang="zh"><code>s</code> 接受文本或正则。过滤：<code>file:路径</code>、<code>-file:路径</code>、<code>lang:go</code>、<code>case:yes</code>，引号表示完整短语。</p></div>
+<p lang="en"><code>s</code> tries one regex including spaces. If it finds nothing, it tries separate terms in the same file. An invalid regex becomes literal text. Both retries print a notice. Filters: <code>file:PATH</code>, <code>-file:PATH</code>, <code>lang:go</code>, <code>case:yes</code>, and quotes for an exact phrase.</p><p lang="zh"><code>s</code> 先把包含空格的文本当作一个正则表达式。没有匹配时，再查同一文件中的各个词。正则无效时，按原文查找。两种重试都会显示提示。过滤：<code>file:路径</code>、<code>-file:路径</code>、<code>lang:go</code>、<code>case:yes</code>，引号表示完整短语。</p></div>
 <pre>shrews s 'func.*Open lang:go'
 shrews s '"never older" file:README.md'
 shrews s 'TODO -file:third_party case:yes' </pre></div>

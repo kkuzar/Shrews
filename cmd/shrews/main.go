@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/charmbracelet/x/term"
@@ -106,6 +107,10 @@ description: Search and read code with the shrews command. Use it before grep, f
 
 func main() {
 	slog.SetDefault(slog.New(slog.DiscardHandler)) // Zoekt reports each shard
+	// A reader such as head can close the progress pipe during an index build.
+	pipe := make(chan os.Signal, 1)
+	signal.Notify(pipe, syscall.SIGPIPE)
+	defer signal.Stop(pipe)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	context.AfterFunc(ctx, stop) // a second Ctrl+C does not wait for the end of the work

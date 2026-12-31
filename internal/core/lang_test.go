@@ -12,7 +12,7 @@ var langCases = []struct{ file, src, defs, call string }{
 	{"a.go", "package a\n\n// Store keeps data.\ntype Store struct{ n int }\n\nfunc (s *Store) Open(p string) error {\n\treturn load(p)\n}\n\nfunc load[T any](p T) error { return nil }\n\nconst Max = 3\n",
 		"type Store 4-4|method Store.Open 6-8|function load 10-10|const Max 12-12", "Store.Open>load"},
 	{"a.rs", "struct Store<T> { n: T }\nimpl<T> Store<T> {\n    pub fn open(&self) -> u8 {\n        load()\n    }\n}\nfn load() -> u8 { 1 }\ntrait Run { fn go(&self); }\nmacro_rules! m { () => {} }\nmod other;\nmod inner { }\n",
-		"struct Store 1-1|method Store.open 3-5|function load 7-7|trait Run 8-8|method Run.go 8-8|macro m 9-9|module inner 11-11", "Store.open>load"},
+		"struct Store 1-1|method Store.open 3-5|function load 7-7|trait Run 8-8|method Run.go 8-8|macro m 9-9|module other 10-10|module inner 11-11", "Store.open>load"},
 	{"a.c", "struct foo { int a; };\n#define MAX(a) (a)\nstatic struct foo *make_foo(int a)\n{\n\treturn alloc_foo(a);\n}\nenum bar { A };\n",
 		"struct foo 1-1|macro MAX 2-2|function make_foo 3-6|enum bar 7-7", "make_foo>alloc_foo"},
 	{"a.cpp", "namespace ns {\nclass Store {\n  int open() { return load(); }\n};\n}\nint ns::Store::close(int a) {\n  return this->open();\n}\n",

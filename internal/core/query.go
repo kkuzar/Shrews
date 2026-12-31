@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp/syntax"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +19,7 @@ import (
 )
 
 // Usage describes the questions. The CLI, the MCP server and `shrews agents` all show this text.
-const Usage = `s QUERY           text or regex search. Filters: file:PATH -file:PATH lang:go case:yes "exact phrase"
+const Usage = `s QUERY           try one regex including spaces, then separate terms on a miss. Filters: file:PATH -file:PATH lang:go case:yes "exact phrase"
 find WORDS        find functions, types and documents by meaning words (BM25)
 show NAME|FILE    source of a definition (Name, Type.Name, file.go:Name, file.go:42); a file path gives its outline
 refs NAME         who uses NAME, grouped by file, with the function that holds each use
@@ -212,12 +211,12 @@ func more(w *meter, shown, total int) {
 }
 
 func (x *Index) search(ctx context.Context, w *meter, q string, n int) error {
-	hits, partial, err := x.Text(ctx, q)
-	if e := (*syntax.Error)(nil); errors.As(err, &e) {
-		return fmt.Errorf("%w. To find special characters, write \\( for ( and \\[ for [", err)
-	}
+	hits, partial, note, err := x.searchText(ctx, q)
 	if err != nil {
 		return err
+	}
+	if note != "" {
+		fmt.Fprintln(w, note)
 	}
 	if partial {
 		defer fmt.Fprintf(w, "stopped after %s: the answer is not complete. Use a longer word, or file: and lang:\n", textLimit)
@@ -227,6 +226,7 @@ func (x *Index) search(ctx context.Context, w *meter, q string, n int) error {
 		fmt.Fprintln(w, "no match [text]"+x.Note(ctx))
 		return nil
 	}
+	rankText(hits)
 	last := ""
 	for _, h := range hits[:min(n, len(hits))] {
 		if h.Path != last {
