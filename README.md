@@ -55,7 +55,7 @@ cd your-repo
 shrews                        # make or update the index
 shrews tui                    # the same on a screen, with all numbers, the graph and the folders
 shrews find parse config file # I do not know the name
-shrews show Store.Open        # the source of one definition
+shrews show Store.Open Close  # the source of one or more definitions
 shrews refs Open              # who uses it, and in which function
 shrews calls Open             # what it calls, and who calls it
 shrews s 'func.*Open lang:go' # text or regex search
@@ -68,6 +68,8 @@ shrews merge                  # what a merge of the base branch breaks
 `shrews s 'struct Alpha|trait Beta'` keeps spaces in the regex. If nothing matches, Shrews tries the terms separately in the same file. An invalid regex such as `fn new(` becomes literal text. Shrews reports either fallback. Use double quotes inside the query for an exact phrase.
 
 CLI exit codes are `0` for success, `1` for no match and `2` for an error. For several names, one match is enough for success. For example, `shrews show Parser || rg Parser` also runs the fallback on a miss.
+
+When a bare name has more than five definitions, `show`, `refs` and `calls` start with a short count by file. Choose a type or file with `Store.Open` or `store.go:Open`, or add `-n N` for results across definitions.
 
 ### The screen: `shrews tui`
 

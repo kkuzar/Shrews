@@ -62,6 +62,21 @@ func TestCommands(t *testing.T) {
 	}
 }
 
+func TestAgentGuidance(t *testing.T) {
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"agents"}, nil, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"shrews show A B C", "shrews refs NAME", "shrews find WORDS", "Type.name", "path/to/file:name", "use `rg` or read the file directly"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in %s", want, &out)
+		}
+	}
+	if strings.Contains(out.String(), "before grep") {
+		t.Errorf("unconditional search guidance in %s", &out)
+	}
+}
+
 func TestMergeCommand(t *testing.T) {
 	dir := repo(t)
 	git := func(args ...string) {

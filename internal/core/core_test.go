@@ -124,6 +124,48 @@ func TestQuestions(t *testing.T) {
 	hasNot(t, got, "tool.py")
 }
 
+func TestCommonName(t *testing.T) {
+	x := setup(t)
+	write(t, x.Root, "first.go", `package p
+type A int
+type B int
+type C int
+func (A) Update() { aOnly() }
+func (B) Update() {}
+func (C) Update() {}
+func aOnly() {}
+func caller(a A) { a.Update() }
+`)
+	write(t, x.Root, "second.go", `package p
+type D int
+type E int
+type F int
+func (D) Update() {}
+func (E) Update() {}
+func (F) Update() {}
+`)
+	update(t, x, false)
+
+	for _, cmd := range []string{"show", "refs", "calls"} {
+		got := ask(t, x, cmd, "Update")
+		has(t, got, "6 definitions of Update in 2 files", "first.go (3)", "second.go (3)", "Type.Update", "first.go:Update", "-n N")
+		hasNot(t, got, "func (A) Update()", "in caller", "called by")
+		hasNot(t, ask(t, x, cmd, "Update", "-n", "1"), "definitions of Update in")
+	}
+
+	got := ask(t, x, "show", "Update", "A.Update")
+	has(t, got, "6 definitions of Update", "method A.Update", "func (A) Update() { aOnly() }")
+	hasNot(t, got, "func (D) Update()")
+
+	got = ask(t, x, "refs", "first.go:Update")
+	has(t, got, "def first.go:", "in caller")
+	hasNot(t, got, "def second.go:")
+
+	got = ask(t, x, "calls", "A.Update")
+	has(t, got, "func (A) Update()", "aOnly [syntax]")
+	hasNot(t, got, "second.go:")
+}
+
 func TestSameNames(t *testing.T) {
 	x := setup(t)
 	write(t, x.Root, "g/a.go", "package g\n\ntype graph struct{}\n\ntype A struct{}\n\ntype B struct{}\n\nfunc (a A) graph() graph { return a.graph() }\nfunc (a A) top() { a.graph(); a.stop() }\nfunc (a A) stop() {}\nfunc (b B) stop() {}\nfunc free() { stop() }\n")
