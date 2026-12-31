@@ -47,7 +47,7 @@ max-size: 2MB
 
 // readLocal reads LocalConfig. Without the file, the default is valid.
 func (x *Index) readLocal() (Scope, error) {
-	b, err := os.ReadFile(filepath.Join(x.Root, LocalConfig))
+	b, err := os.ReadFile(filepath.Join(x.full().Root, LocalConfig))
 	if os.IsNotExist(err) {
 		b, err = []byte(defaultConfig), nil
 	}
@@ -74,7 +74,7 @@ func (x *Index) readLocal() (Scope, error) {
 
 // SetFolder puts a folder in the index or leaves it out. It changes only the list `exclude` of LocalConfig.
 func (x *Index) SetFolder(dir string, in bool) error {
-	file := filepath.Join(x.Root, LocalConfig)
+	file := filepath.Join(x.full().Root, LocalConfig)
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return err

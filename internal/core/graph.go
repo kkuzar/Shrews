@@ -317,7 +317,7 @@ func (g *web) symbols(ctx context.Context, q querier, where string, a ...any) er
 			g.lost[id] = true
 		}
 		return nil
-	}, "SELECT s.id, s.name, coalesce(s.parent,''), coalesce(f.id,0), s.line, s.stale FROM sym s LEFT JOIN file f ON f.path=s.path "+where, a...)
+	}, "SELECT s.id, s.name, coalesce(s.parent,''), coalesce((SELECT id FROM file WHERE path=s.path),0), s.line, s.stale FROM sym s "+where, a...)
 }
 
 // occ is the number of uses of a SCIP symbol in one definition.
@@ -521,7 +521,10 @@ func (x *Index) usesIn(ctx context.Context, q querier, ds []Def, mine map[int64]
 			src, e := os.ReadFile(x.path(j.path))
 			if e == nil && hash(src) != j.hash {
 				e = fmt.Errorf("%s changed a moment ago; ask again", j.path)
-				_, _ = x.db.ExecContext(ctx, "UPDATE file SET mtime=-1 WHERE id=?", j.id) // the next update reads it, also when its time is the same
+				for _, i := range x.parts() {
+					_, _ = i.db.ExecContext(ctx, "UPDATE file SET mtime=-1 WHERE id=?", j.id) // the next update reads it, also when its time is the same
+				}
+				x.torn.Store(true)
 			}
 			var refs []Ref
 			if e == nil {
@@ -573,11 +576,15 @@ func (x *Index) mapped(ctx context.Context, fresh bool) (old bool, err error) {
 	defer tx.Rollback() //nolint:errcheck // it only reads
 	var gen, has string
 	var ms int64
-	_ = tx.QueryRowContext(ctx, "SELECT (SELECT v FROM meta WHERE k='gen'), v FROM meta WHERE k='map'").Scan(&gen, &has)
+	genOf := "SELECT v FROM meta WHERE k='gen'"
+	if x.own != nil {
+		genOf = "SELECT coalesce((" + genOf + "),0)||'.'||v FROM base.meta WHERE k='gen'"
+	}
+	_ = tx.QueryRowContext(ctx, "SELECT ("+genOf+"), v FROM meta WHERE k='map'").Scan(&gen, &has)
 	if _, err := fmt.Sscan(has, &has, &ms); err == nil && (has == gen || ms > slowEdit && !fresh) {
 		return has != gen, nil
 	}
-	_ = tx.QueryRowContext(ctx, "SELECT v FROM meta WHERE k='gen'").Scan(&gen)
+	_ = tx.QueryRowContext(ctx, genOf).Scan(&gen)
 
 	defer debug.SetGCPercent(debug.SetGCPercent(30)) // most of the memory stays in use to the end
 	g := newWeb()
@@ -645,14 +652,14 @@ func (x *Index) mapped(ctx context.Context, fresh bool) (old bool, err error) {
 	}
 	var bs [][]byte
 	last := int64(0)
-	err = blocks(ctx, tx, func(seg int64, b []byte) error { // all uses of a file are in one segment
+	err = x.blocks(ctx, tx, func(seg int64, b []byte) error { // all uses of a file are in one segment
 		if seg != last && len(bs) > 0 {
 			work <- bs
 			bs = nil
 		}
 		last, bs = seg, append(bs, b)
 		return nil
-	}, "SELECT seg, data FROM post ORDER BY rowid")
+	}, "SELECT seg, data FROM IN.post ORDER BY rowid")
 	work <- bs
 	close(work)
 	wg.Wait()
@@ -716,7 +723,7 @@ func (x *Index) mapped(ctx context.Context, fresh bool) (old bool, err error) {
 		return false, err
 	}
 	defer unlock()
-	if tx, err = x.db.BeginTx(ctx, nil); err != nil {
+	if tx, err = x.parts()[0].db.BeginTx(ctx, nil); err != nil { // without a lock on the full index
 		return false, err
 	}
 	defer tx.Rollback() //nolint:errcheck // no effect after a commit
@@ -749,7 +756,11 @@ func (x *Index) Graph(ctx context.Context, level, focus string, depth, limit int
 	if limit <= 0 {
 		limit = 300
 	}
-	out := &Graph{Root: path.Base(strings.ReplaceAll(x.Root, `\`, "/")), Level: level, Focus: focus, Nodes: []Node{}, Edges: []Edge{}}
+	root := x.full().Root
+	if x.tree {
+		root = x.Root
+	}
+	out := &Graph{Root: path.Base(strings.ReplaceAll(root, `\`, "/")), Level: level, Focus: focus, Nodes: []Node{}, Edges: []Edge{}}
 	if !slices.Contains([]string{"dir", "file", "symbol"}, level) {
 		return nil, fmt.Errorf("level must be dir, file or symbol")
 	}
@@ -762,16 +773,24 @@ func (x *Index) Graph(ctx context.Context, level, focus string, depth, limit int
 	if level != "symbol" {
 		return out, x.fileGraph(ctx, out, strings.TrimSuffix(focus, "/"), limit)
 	}
+	tops := map[int64][2]int{}
 	if err := each(ctx, x.db, func(rows *sql.Rows) error {
-		var d Def
-		var used, uses int
-		err := rows.Scan(&used, &uses, &d.ID, &d.Name, &d.Parent, &d.Kind, &d.Sig, &d.File, &d.lang, &d.Doc, &d.Line, &d.End)
-		n := d.node()
-		n.In, n.Out = used, uses
-		out.Nodes = append(out.Nodes, n)
+		var id int64
+		var n [2]int
+		err := rows.Scan(&id, &n[0], &n[1])
+		tops[id] = n
 		return err
-	}, "SELECT t.used, t.uses, "+defCols+"JOIN top t ON t.def=d.id"); err != nil {
+	}, "SELECT def, used, uses FROM top"); err != nil {
 		return nil, err
+	}
+	ds, err := x.defs(ctx, "WHERE d.id"+inList, jsonList(slices.Collect(maps.Keys(tops))))
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range ds {
+		n := d.node()
+		n.In, n.Out = tops[d.ID][0], tops[d.ID][1]
+		out.Nodes = append(out.Nodes, n)
 	}
 	out.Truncated = len(out.Nodes) >= maxTop // the map has no more
 	trim(out, limit)

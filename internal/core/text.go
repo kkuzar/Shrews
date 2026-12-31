@@ -60,7 +60,7 @@ type textBuild struct {
 
 func (x *Index) newText() (*textBuild, error) {
 	t := &textBuild{x: x, name: fmt.Sprintf("zoekt-%d", time.Now().UnixNano()), added: map[string]bool{}}
-	t.dir = filepath.Join(x.Root, dirName, t.name)
+	t.dir = filepath.Join(x.dir, t.name)
 	// LargeFiles: without it Zoekt silently leaves out files with many different trigrams.
 	opts := index.Options{IndexDir: t.dir, DisableCTags: true, SizeMax: maxFileSize, ShardMax: 24 << 20, Parallelism: runtime.GOMAXPROCS(0) / 2, LargeFiles: []string{"**"}, RepositoryDescription: zoekt.Repository{Name: filepath.Base(x.Root)}}
 	opts.SetDefaults()
@@ -133,7 +133,7 @@ func (x *Index) buildText(ctx context.Context, pr *progress, t *textBuild) error
 		return err
 	}
 	// This process holds the lock, so all other folders are old.
-	for _, o := range listDir(filepath.Join(x.Root, dirName), "zoekt-*") {
+	for _, o := range listDir(x.dir, "zoekt-*") {
 		if o != t.dir {
 			_ = os.RemoveAll(o) // Windows can hold a shard open; the next build removes it
 		}
@@ -174,7 +174,7 @@ func (x *Index) shards(ctx context.Context) []string {
 	if x.db.QueryRowContext(ctx, "SELECT v FROM meta WHERE k='zoekt'").Scan(&name) != nil {
 		return nil
 	}
-	return listDir(filepath.Join(x.Root, dirName, name), "*.zoekt")
+	return listDir(filepath.Join(x.dir, name), "*.zoekt")
 }
 
 // listDir is filepath.Glob for a folder with any name.
@@ -266,12 +266,23 @@ func restOfLine(q query.Q) query.Q {
 // Text runs a Zoekt query on the shards and, for changed files, on a small index in memory.
 // partial = true: textLimit stopped it.
 func (x *Index) Text(ctx context.Context, q string) (hits []Hit, partial bool, err error) {
-	hits, err = both(x, func(x *Index) ([]Hit, error) {
-		hs, p, err := x.text(ctx, q)
-		partial = partial || p
-		return hs, err
-	}, func(h Hit) string { return h.Path })
-	return hits, partial, err
+	var hidden map[string]bool
+	if x.own != nil {
+		if hidden, err = x.hidden(ctx); err != nil {
+			return nil, false, err
+		}
+	}
+	for _, i := range x.parts() {
+		hs, p, err := i.text(ctx, q)
+		if err != nil {
+			return nil, false, err
+		}
+		if i == x.base {
+			hs = slices.DeleteFunc(hs, func(h Hit) bool { return hidden[h.Path] })
+		}
+		hits, partial = append(hits, hs...), partial || p
+	}
+	return hits, partial, nil
 }
 
 func (x *Index) text(ctx context.Context, q string) (hits []Hit, partial bool, err error) {

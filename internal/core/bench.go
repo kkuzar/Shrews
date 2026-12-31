@@ -21,6 +21,7 @@ var generated = regexp.MustCompile("DO NOT EDIT|@generated")
 
 // Bench measures questions that it makes from the index. It prints no name and no answer, and the log does not get the questions.
 func (x *Index) Bench(ctx context.Context, w io.Writer, limit time.Duration) error {
+	x = x.full() // the numbers of a layer have a gap
 	var files, defs, posts int
 	if err := x.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM file),(SELECT coalesce(max(id),0) FROM def),(SELECT coalesce(max(rowid),0) FROM post)`).Scan(&files, &defs, &posts); err != nil {
 		return err

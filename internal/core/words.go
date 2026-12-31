@@ -35,10 +35,10 @@ type wordRows struct {
 func (x *Index) words(ctx context.Context) (db *sql.DB, file string, n int) {
 	var v string
 	_ = x.db.QueryRowContext(ctx, "SELECT v FROM meta WHERE k='words'").Scan(&v)
-	if _, err := fmt.Sscan(v, &file, &n); err != nil || !fileExists(filepath.Join(x.Root, dirName, file)) {
+	if _, err := fmt.Sscan(v, &file, &n); err != nil || !fileExists(filepath.Join(x.dir, file)) {
 		return nil, "", 0
 	}
-	db, err := openDB(filepath.Join(x.Root, dirName, file), "busy_timeout(60000)", "synchronous(OFF)", "cache_size(-65536)")
+	db, err := openDB(filepath.Join(x.dir, file), "busy_timeout(60000)", "synchronous(OFF)", "cache_size(-65536)")
 	if err != nil {
 		return nil, "", 0
 	}
@@ -62,7 +62,7 @@ func (x *Index) changeWords(ctx context.Context, fresh bool) (_ *wordWriter, err
 		used, _, _ = strings.Cut(used, " ")
 		x.dropWords(cmp.Or(used, "none")) // from updates that did not end
 		w.file, w.n = fmt.Sprintf("words-%d.db", time.Now().UnixNano()), 0
-		if w.db, err = openDB(filepath.Join(x.Root, dirName, w.file), "page_size(32768)", "journal_mode(OFF)", "synchronous(OFF)", "cache_size(-65536)"); err != nil {
+		if w.db, err = openDB(filepath.Join(x.dir, w.file), "page_size(32768)", "journal_mode(OFF)", "synchronous(OFF)", "cache_size(-65536)"); err != nil {
 			return nil, err
 		}
 	}
@@ -130,7 +130,7 @@ func (w *wordWriter) close() {
 
 // dropWords deletes all files with words but one.
 func (x *Index) dropWords(keep string) {
-	for _, f := range listDir(filepath.Join(x.Root, dirName), "words*") {
+	for _, f := range listDir(x.dir, "words*") {
 		if !strings.HasPrefix(filepath.Base(f), keep) {
 			_ = os.Remove(f) // Windows can hold it open; the next first index deletes it
 		}

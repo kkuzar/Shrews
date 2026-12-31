@@ -127,8 +127,18 @@ func decode(b []byte, only string, f func(use)) {
 
 // uses calls f for each use of a name. Some are in old versions of files: those files are not in the table `file`.
 func (x *Index) uses(ctx context.Context, q querier, name string, f func(use)) error {
-	return blocks(ctx, q, func(_ int64, b []byte) error { decode(b, name, f); return nil }, `SELECT s.id, p.data FROM seg s
-		JOIN post p ON p.rowid=(SELECT rowid FROM post WHERE seg=s.id AND first<=? ORDER BY first DESC LIMIT 1)`, name)
+	return x.blocks(ctx, q, func(_ int64, b []byte) error { decode(b, name, f); return nil }, `SELECT s.id, p.data FROM IN.seg s
+		JOIN IN.post p ON p.rowid=(SELECT rowid FROM IN.post WHERE seg=s.id AND first<=? ORDER BY first DESC LIMIT 1)`, name)
+}
+
+// blocks reads the segments of x, and those of the full index below it.
+func (x *Index) blocks(ctx context.Context, q querier, f func(seg int64, b []byte) error, query string, a ...any) error {
+	for _, in := range []string{"main.", "base."}[:len(x.parts())] {
+		if err := blocks(ctx, q, f, strings.ReplaceAll(query, "IN.", in), a...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func blocks(ctx context.Context, q querier, f func(seg int64, b []byte) error, query string, a ...any) error {

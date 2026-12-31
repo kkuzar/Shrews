@@ -41,7 +41,10 @@ var Indexers = []Indexer{
 // RunIndexers starts each installed indexer that fits the repository, then imports the results.
 // The indexers can run build tools of the project, so this is never automatic.
 func (x *Index) RunIndexers(ctx context.Context) error {
-	dir := filepath.Join(x.Root, dirName, "scip")
+	if x.base != nil {
+		return x.notHere("scip")
+	}
+	dir := filepath.Join(x.dir, "scip")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -96,6 +99,9 @@ func tail(s string, n int) string { return s[max(0, len(s)-n):] }
 // ImportSCIP replaces the exact data with the content of SCIP files.
 // It skips documents that do not fit the files on the disk: their line numbers are wrong.
 func (x *Index) ImportSCIP(ctx context.Context, paths ...string) (err error) {
+	if x.base != nil {
+		return x.notHere("scip")
+	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	im, start := &importer{syms: map[string]int64{}, done: map[int64]bool{}}, time.Now()

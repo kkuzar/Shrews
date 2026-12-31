@@ -22,8 +22,7 @@ import (
 	"syscall"
 )
 
-// The index of another branch has only the files that differ from the disk. They are copies in .shrews/branches/NAME/,
-// with an index of their own. For all other files, the main index is right for both branches.
+// The index of another branch is a layer, see layer.go: only the files that differ from the disk. They are copies in .shrews/branches/NAME/files.
 const (
 	branchDir = "branches"
 	// More differences than this need a clear wish: `shrews index` does not read them.
@@ -61,7 +60,8 @@ func (x *Index) gitWith(ctx context.Context, index string, args ...string) (stri
 func bare(ref string) string { return strings.TrimPrefix(ref, "origin/") }
 
 // targets gives the main branch and the branch under the current one, the closest first. On main there is none.
-func (x *Index) targets(ctx context.Context) (names []string) {
+// With all, the other local branches that are not merged into main follow.
+func (x *Index) targets(ctx context.Context, all bool) (names []string) {
 	if !fileExists(x.path(".git")) {
 		return nil
 	}
@@ -73,6 +73,16 @@ func (x *Index) targets(ctx context.Context) (names []string) {
 			break
 		}
 		top = ""
+	}
+	if all {
+		defer func() {
+			out, _ := x.git(ctx, "for-each-ref", "--sort=-committerdate", "--no-merged="+cmp.Or(top, "HEAD"), "--format=%(refname:short)", "refs/heads")
+			for b := range strings.FieldsSeq(out) {
+				if b != current && !slices.Contains(names, b) {
+					names = append(names, b)
+				}
+			}
+		}()
 	}
 	if top != "" && bare(top) == current {
 		return nil
@@ -107,18 +117,25 @@ func (x *Index) targets(ctx context.Context) (names []string) {
 
 // Branches makes the indexes of the other branches current, and deletes those that nobody needs.
 func (x *Index) Branches(ctx context.Context) (out []Branch) {
+	if x.base != nil {
+		return nil // the main folder does this
+	}
 	keep := map[string]bool{}
-	for _, name := range x.targets(ctx) {
+	for _, name := range x.targets(ctx, x.allBranches(ctx)) {
 		keep[url.PathEscape(name)] = true
 		s, err := x.side(ctx, name, maxDiffer)
 		if err != nil {
 			x.Log("branch %s: %v", name, err)
 			continue
 		}
+		hidden, _ := s.hidden(ctx)
 		_ = s.Close()
-		out = append(out, Branch{name, len(s.hidden)})
+		out = append(out, Branch{name, len(hidden)})
 	}
-	old := slices.DeleteFunc(listDir(filepath.Join(x.Root, dirName, branchDir), "*"), func(d string) bool { return keep[filepath.Base(d)] })
+	old := slices.DeleteFunc(listDir(filepath.Join(x.dir, branchDir), "*"), func(d string) bool {
+		tree, ok := strings.CutPrefix(filepath.Base(d), treePrefix)
+		return keep[filepath.Base(d)] || ok && x.allBranches(ctx) && fileExists(filepath.Join(x.Root, ".git", "worktrees", tree))
+	})
 	if len(old) == 0 || x.safe(ctx, "") != nil {
 		return out
 	}
@@ -140,7 +157,7 @@ func (x *Index) safe(ctx context.Context, name string) error {
 	if out, err := x.git(ctx, "ls-files", "-z", "--", ":(icase)"+dirName); err != nil || out != "" {
 		return errors.Join(err, fmt.Errorf("the repository holds files in %s; remove them from Git to index other branches", dirName))
 	}
-	dir := filepath.Join(x.Root, dirName, branchDir)
+	dir := filepath.Join(x.dir, branchDir)
 	for _, d := range []string{dir, filepath.Join(dir, name), filepath.Join(dir, name, "files")} {
 		if st, err := os.Lstat(d); err == nil && !st.IsDir() {
 			return fmt.Errorf("%s is not a folder", d)
@@ -169,8 +186,15 @@ func (x *Index) differ(ctx context.Context, commits ...string) (map[string]diffF
 		}
 		defer os.RemoveAll(tmp)
 		index = filepath.Join(tmp, "index")
-		b, err := os.ReadFile(p)
-		if err := firstErr(err, os.WriteFile(index, b, 0o600)); err != nil {
+		// With a newer time than the original, Git trusts the time of a file that changed in the same second.
+		st, err := os.Stat(p)
+		if err == nil {
+			var b []byte
+			if b, err = os.ReadFile(p); err == nil {
+				err = firstErr(os.WriteFile(index, b, 0o600), os.Chtimes(index, st.ModTime(), st.ModTime()))
+			}
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) { // git worktree add --no-checkout makes no index
 			return nil, err
 		}
 	}
@@ -193,7 +217,35 @@ func (x *Index) differ(ctx context.Context, commits ...string) (map[string]diffF
 		}
 		fs[part[i+1]] = diffFile{id(f[0], f[2]), id(f[1], f[3])}
 	}
+	if len(commits) == 1 {
+		return fs, x.unsure(ctx, commits[0], fs)
+	}
 	return fs, nil
+}
+
+// unsure adds the files that `git diff` does not look at, because of `git update-index --skip-worktree` or --assume-unchanged.
+func (x *Index) unsure(ctx context.Context, commit string, fs map[string]diffFile) error {
+	out, err := x.git(ctx, "ls-files", "-v", "-z")
+	if err != nil {
+		return err
+	}
+	found := map[string]bool{}
+	for l := range strings.SplitSeq(out, "\x00") {
+		if tag, p, ok := strings.Cut(l, " "); ok && (tag == "S" || tag != strings.ToUpper(tag)) && fileExists(filepath.Join(x.Root, filepath.FromSlash(p))) {
+			found[p] = true
+			fs[p] = diffFile{}
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	out, err = x.git(ctx, "ls-tree", "-r", "-z", "--full-tree", commit)
+	for l := range strings.SplitSeq(out, "\x00") { // 100644 blob ID, a tab, then the path
+		if head, p, ok := strings.Cut(l, "\t"); ok && found[p] && strings.HasPrefix(head, "100") {
+			fs[p] = diffFile{old: strings.Fields(head)[2]}
+		}
+	}
+	return err
 }
 
 // blobs reads objects from Git. Larger ones than limit give nil.
@@ -241,25 +293,49 @@ func (x *Index) blobs(ctx context.Context, ids []string, limit int64, f func(i i
 	return firstErr(err, cmd.Wait())
 }
 
-// side makes the index of another branch current. It answers questions as if that branch were on the disk.
-func (x *Index) side(ctx context.Context, name string, most int) (_ *Index, err error) {
+// On answers questions as if a different branch were on the disk.
+func (x *Index) On(ctx context.Context, name string) (*Index, error) {
+	return x.full().side(ctx, name, math.MaxInt)
+}
+
+// side makes the index of another branch current.
+func (x *Index) side(ctx context.Context, name string, most int) (*Index, error) {
 	if err := x.safe(ctx, url.PathEscape(name)); err != nil {
 		return nil, err
 	}
-	commit, err := x.git(ctx, "rev-parse", "-q", "--verify", "--end-of-options", name+"^{commit}")
-	if err != nil {
+	if _, err := x.git(ctx, "rev-parse", "-q", "--verify", "--end-of-options", name+"^{commit}"); err != nil {
 		return nil, fmt.Errorf("no branch or commit %q", name)
 	}
-	fs, err := x.differ(ctx, commit)
+	dir := filepath.Join(x.dir, branchDir, url.PathEscape(name))
+	s, err := x.layer(filepath.Join(dir, "files"), dir)
 	if err != nil {
 		return nil, err
 	}
+	s.refresh = func(ctx context.Context) (Stats, error) { return s.compare(ctx, name, most) }
+	if _, err := s.compare(ctx, name, most); err != nil {
+		return nil, errors.Join(err, s.Close())
+	}
+	return s, nil
+}
+
+// compare finds the files of a branch that differ from the disk.
+func (s *Index) compare(ctx context.Context, name string, most int) (st Stats, err error) {
+	x := s.base
+	commit, err := x.git(ctx, "rev-parse", "-q", "--verify", "--end-of-options", name+"^{commit}")
+	if err != nil {
+		return st, err
+	}
+	var fs map[string]diffFile
+	gen, err := x.settle(ctx, func() (err error) { fs, err = x.differ(ctx, commit); return err })
+	if err != nil {
+		return st, err
+	}
 	if len(fs) > most {
-		return nil, fmt.Errorf("%d files differ, so it has no index; a question with -in %s makes one", len(fs), name)
+		return st, fmt.Errorf("%d files differ, so it has no index; a question with -in %s makes one", len(fs), name)
 	}
 	l, err := x.newLister(ctx)
 	if err != nil {
-		return nil, err
+		return st, err
 	}
 	hidden, want := map[string]bool{}, map[string]string{}
 	for p, f := range fs {
@@ -268,30 +344,21 @@ func (x *Index) side(ctx context.Context, name string, most int) (_ *Index, err 
 			want[p] = fmt.Sprint(f.old, " ", l.max) // with a new limit, all files come again
 		}
 	}
-	dir := filepath.Join(x.Root, dirName, branchDir, url.PathEscape(name))
-	if !maps.Equal(copied(dir), want) {
+	if !maps.Equal(copied(s.dir), want) {
 		unlock, err := x.lock(ctx, true)
 		if err != nil {
-			return nil, err
+			return st, err
 		}
-		err = x.copyFiles(ctx, dir, want, l.max)
+		err = x.copyFiles(ctx, s.dir, want, l.max)
 		unlock()
 		if err != nil {
-			return nil, err
+			return st, err
 		}
-	}
-	s, err := Open(filepath.Join(dir, "files"))
-	if err != nil {
-		return nil, err
-	}
-	s.only, s.Version, s.Log, s.Live = sortedKeys(want), x.Version, x.Log, x.Live
-	if _, err := s.Update(ctx, false); err != nil {
-		return nil, errors.Join(err, s.Close())
 	}
 	if most > maxDiffer { // for a question
 		fs, err := x.untracked(ctx)
 		if err != nil {
-			return nil, errors.Join(err, s.Close())
+			return st, err
 		}
 		for _, p := range fs {
 			hidden[p] = true
@@ -300,15 +367,17 @@ func (x *Index) side(ctx context.Context, name string, most int) (_ *Index, err 
 			}
 			in, err := x.files(ctx, "WHERE substr(path,1,length(?1))=?1", p) // a repository in this one
 			if err != nil {
-				return nil, errors.Join(err, s.Close())
+				return st, err
 			}
 			for _, f := range in {
 				hidden[f.path] = true
 			}
 		}
 	}
-	s.here, s.hidden = x, hidden
-	return s, nil
+	s.own.follow(s)
+	s.own.only = sortedKeys(want)
+	st, err = s.own.Update(ctx, false)
+	return st, firstErr(err, s.hide(ctx, hidden), s.fits(ctx, gen))
 }
 
 const blobList = "blobs.json"
@@ -375,39 +444,17 @@ func (x *Index) untracked(ctx context.Context) ([]string, error) {
 	return strings.Split(out, "\x00"), err
 }
 
-// both joins the answer of another branch with that of the disk, without the files that differ.
-func both[T any](x *Index, f func(*Index) ([]T, error), file func(T) string) ([]T, error) {
-	if x.here == nil {
-		return f(x)
-	}
-	a, err := f(x.alone())
-	if err != nil {
-		return nil, err
-	}
-	rest := x.here.alone()
-	rest.skip = jsonList(sortedKeys(x.hidden))
-	b, err := f(rest)
-	return append(a, slices.DeleteFunc(b, func(v T) bool { return x.hidden[file(v)] })...), err
-}
-
-// alone answers only from the files that differ.
-func (x *Index) alone() *Index {
-	return &Index{Root: x.Root, Version: x.Version, Log: x.Log, db: x.db}
-}
-
-func defFile(d Def) string { return d.File }
-
 // merge tells what a merge of a branch into the current one can break. ref = "": the base, or main.
 func (x *Index) merge(ctx context.Context, w *meter, ref string, n int) error {
 	if ref == "" {
-		ts := x.targets(ctx)
+		ts := x.targets(ctx, false)
 		if len(ts) == 0 {
 			fmt.Fprintln(w, "nothing to merge: this is the main branch, or there is no Git repository. For a different branch: merge BRANCH")
 			return nil
 		}
 		ref = ts[0]
 	}
-	s, err := x.side(ctx, ref, math.MaxInt)
+	s, err := x.On(ctx, ref)
 	if err != nil {
 		return err
 	}
@@ -461,7 +508,7 @@ func (x *Index) merge(ctx context.Context, w *meter, ref string, n int) error {
 		from   map[defKey]edit
 		index  *Index
 		inside map[string]diffFile
-	}{{"changed there, used in files that you changed [syntax]", b, x, ours}, {"changed here, used in files that they changed [syntax]", a, s.alone(), theirs}} {
+	}{{"changed there, used in files that you changed [syntax]", b, x, ours}, {"changed here, used in files that they changed [syntax]", a, s, theirs}} {
 		lines = nil
 		for k, c := range r.from {
 			if c.old == nil || c.new != nil && c.old.Sig == c.new.Sig {

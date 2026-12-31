@@ -280,9 +280,9 @@ theorem words_ok (s₀ s : State) (empty : ∀ f, s₀.disk f = none) (idle : s�
     | start => exact ⟨by simp [empty], by simp [idle]⟩
     | step _ st ih => exact step_good ih st
 
-/-! ## 4. branch.go: an answer with -in is the answer of a checkout -/
+/-! ## 4. layer.go: an answer about another branch or a worktree is the answer of a checkout -/
 
-/-- `both`: the copied files of the branch, and the disk without the files that differ. -/
+/-- `views`: the files of the branch or worktree that differ, and the main folder without them. -/
 def joined {Path Text : Type} (disk branch : Path → Option Text) (hidden : Path → Bool) : Path → Option Text :=
   fun p => if hidden p then branch p else disk p
 
@@ -295,7 +295,7 @@ theorem joined_ok {Path Text : Type} (disk branch : Path → Option Text) (hidde
   · simp only [joined, h]
     exact Classical.byContradiction fun d => h (all p d)
 
-/-- The rule of `findIn` and `defs`: leave files out before a limit. After a limit, the good answers can be gone already. -/
+/-- The rule of `findIn` and the views: leave files out before a limit. After a limit, the good answers can be gone already. -/
 theorem limit_first : ∃ (l : List Nat) (ok : Nat → Bool), (l.filter ok).take 1 ≠ (l.take 1).filter ok :=
   ⟨[0, 1], (· == 1), by decide⟩
 

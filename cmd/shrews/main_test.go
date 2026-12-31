@@ -71,13 +71,35 @@ func TestMergeCommand(t *testing.T) {
 	git("commit", "-qm", "x")
 	git("checkout", "-qb", "work")
 	git("rm", "-q", "a.go")
+	at := dir
 	for _, c := range []struct{ args, out, log string }{
 		{"index", "0 files", "branch main: 1 files differ"},
 		{"show Alpha -in main", "func Alpha() { Beta() }", ""},
+		{"graph -json -level symbol -in main", `"name":"Alpha"`, ""},
+		{"branch side", "", ""},
+		{"index -branches", "0 files", "branch main: 1 files differ"},
+		{"worktree tree", "", ""},
+		{"index", "1 files", "this worktree uses the index in"},
+		{"graph -json -level symbol", `"name":"Alpha"`, ""},
+		{"status", "with 1 files of its own", ""},
+		{"main", "", ""},
+		{"index -branches=false", "0 files", ""},
 		{"merge", "merge main into the current branch: 0 commits", ""},
 	} {
+		switch c.args {
+		case "branch side":
+			git("branch", "side", "main")
+			continue
+		case "worktree tree":
+			at = filepath.Join(t.TempDir(), "tree")
+			git("worktree", "add", "-q", at, "main")
+			continue
+		case "main":
+			at = dir
+			continue
+		}
 		var out, log bytes.Buffer
-		if err := run(context.Background(), append([]string{"-C", dir}, strings.Fields(c.args)...), nil, &out, &log); err != nil {
+		if err := run(context.Background(), append([]string{"-C", at}, strings.Fields(c.args)...), nil, &out, &log); err != nil {
 			t.Errorf("%s: %v", c.args, err)
 		}
 		if !strings.Contains(out.String(), c.out) || !strings.Contains(log.String(), c.log) {

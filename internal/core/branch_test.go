@@ -137,6 +137,9 @@ func TestOtherBranch(t *testing.T) {
 	has(t, ask(t, r.Index, "s", "shared", "-in", "main"), "old.go", "same.go")
 	hasNot(t, ask(t, r.Index, "s", "shared", "-in", "main"), "new.go", "draft.go")
 
+	has(t, ask(t, r.Index, "calls", "shared", "-in", "main"), "called by 1\n  old.go:4 Kettle [syntax]")
+	has(t, ask(t, r.Index, "calls", "shared"), "called by 2\n", "Teapot", "Draft")
+
 	// The other branch moves on, and a file becomes a folder: only the difference changes.
 	r.do("stash", "-qu")
 	r.do("checkout", "-q", "main")
@@ -146,7 +149,7 @@ func TestOtherBranch(t *testing.T) {
 	update(t, r.Index, false)
 	has(t, ask(t, r.Index, "show", "Boiler", "Deep", "Kettle", "-in", "main"), "old.go:3", "dir/x.go:3", "no definition of Kettle")
 
-	for _, bad := range [][]string{{"show", "Open", "-in", "none"}, {"show", "Open", "-in", "--output=x"}, {"calls", "Open", "-in", "main"}, {"merge", "none"}, {"merge", "a", "b"}} {
+	for _, bad := range [][]string{{"show", "Open", "-in", "none"}, {"show", "Open", "-in", "--output=x"}, {"merge", "none"}, {"merge", "a", "b"}} {
 		if err := r.Run(t.Context(), io.Discard, bad); err == nil {
 			t.Errorf("%v: no error", bad)
 		}

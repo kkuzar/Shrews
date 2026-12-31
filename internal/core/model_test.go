@@ -196,7 +196,7 @@ func answers(t *testing.T, x *Index, more ...string) string {
 	var out []string
 	for _, n := range append([]string{"p.go", "text"}, modelNames...) {
 		for _, cmd := range []string{"show", "refs", "calls", "find", "s"} {
-			if cmd == "calls" && len(more) > 0 || cmd == "find" && len(more) > 0 && n != "text" {
+			if cmd == "find" && len(more) > 0 && n != "text" {
 				continue
 			}
 			got, _, _ := strings.Cut(ask(t, x, append([]string{cmd, n, "-n", "1000"}, more...)...), "similar:") // 5 of the best, perhaps of many equal ones
@@ -235,16 +235,22 @@ func (r gitRepo) fresh(commit string) *Index {
 	return x
 }
 
-// After any edits, commits and changes of the branch, the index answers as a new one, and -in as a checkout of that branch.
+// After any edits, commits and changes of the branch, the index answers as a new one, -in as a checkout of that branch,
+// and a worktree that shares the index as one with its own.
 func TestModelIndex(t *testing.T) {
 	cases(t, 2, func(t *testing.T, r *rand.Rand) {
 		g := gitSetup(t)
 		files := []string{"p.go", "a/p.go", "a/q.go", "b/r.go", "b"}
 		branches := []string{"main"}
-		for step := range 12 {
+		update(t, g.Index, true)
+		if err := g.SetBranches(t.Context(), true); err != nil {
+			t.Fatal(err)
+		}
+		tree := g.worktree(fmt.Sprint("tree", r.Uint32()))
+		edit := func(g gitRepo) {
 			for range r.IntN(4) {
 				p := pick(r, files...)
-				full := g.path(p)
+				full := filepath.Join(g.Root, p)
 				if st, err := os.Stat(full); r.IntN(4) == 0 || err == nil && st.IsDir() {
 					_ = os.RemoveAll(full)
 					continue
@@ -254,6 +260,9 @@ func TestModelIndex(t *testing.T) {
 				}
 				write(t, g.Root, p, randomFile(r))
 			}
+		}
+		for step := range 12 {
+			edit(g)
 			switch r.IntN(4) {
 			case 0:
 				g.do("add", "-A")
@@ -270,6 +279,17 @@ func TestModelIndex(t *testing.T) {
 			update(t, g.Index, r.IntN(2) == 0)
 			if a, b := answers(t, g.Index), answers(t, g.fresh("")); a != b {
 				t.Errorf("step %d: %s", step, firstDiff(a, b))
+				return
+			}
+			if edit(tree); r.IntN(3) == 0 {
+				tree.do("add", "-A")
+				tree.do("commit", "-q", "--allow-empty", "-m", "x")
+			} else if r.IntN(4) == 0 {
+				tree.do("reset", "-q", "--hard", pick(r, branches...))
+			}
+			update(t, tree.Index, false)
+			if a, b := answers(t, tree.Index, "-n", "1000"), answers(t, tree.fresh(""), "-n", "1000"); a != b {
+				t.Errorf("step %d, worktree: %s", step, firstDiff(a, b))
 				return
 			}
 			b := pick(r, branches...)

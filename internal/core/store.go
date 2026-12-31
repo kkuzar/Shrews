@@ -19,6 +19,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -40,7 +41,7 @@ const (
 
 // def.id and file.id are never used twice, so an old id cannot show a different definition or file.
 // file.def is the id of its first definition; the others follow. file.uses is the number of its uses in the segments, see uses.go.
-// mapfile, link, top and hop are the stored map, see graph.go.
+// mapfile, link, top and hop are the stored map, see graph.go. hid is for a layer, see layer.go.
 // sym.stale = 1: the file that defines the symbol changed after the SCIP run.
 // zok = 1: the Zoekt shards hold this version of the file. scip = 1: the SCIP data is for this version.
 const schema = `
@@ -55,6 +56,7 @@ CREATE TABLE mapfile(id INTEGER PRIMARY KEY, path TEXT, lang TEXT);
 CREATE TABLE link(s INT, t INT, n INT, exact INT);
 CREATE TABLE top(def INTEGER PRIMARY KEY, used INT, uses INT);
 CREATE TABLE hop(s INT, t INT, n INT, exact INT);
+CREATE TABLE hid(path TEXT PRIMARY KEY) WITHOUT ROWID;
 `
 
 // indexes are apart from the tables, because the first build is faster when it adds them at the end.
@@ -86,11 +88,15 @@ type Index struct {
 	Live    func(State)                   // shows the progress on a terminal, N = 0 at the end; nil = it goes to Log
 	db      *sql.DB
 	mu      sync.Mutex
-	folders map[string]int // see lister
-	only    []string       // these files are the full index, see side
-	here    *Index         // for the index of another branch: the main one, and the files that are different there
-	hidden  map[string]bool
-	skip    string // a JSON list of files that defs leaves out
+	folders map[string]int                       // see lister
+	dir     string                               // of the index
+	only    []string                             // these files are the full index, see layer
+	base    *Index                               // the full index below this one, see layer
+	own     *Index                               // the files that differ from base. db joins both
+	tree    bool                                 // a layer for a Git worktree
+	seen    atomic.Value                         // see fits
+	torn    atomic.Bool                          // a file of the full index changed after its update
+	refresh func(context.Context) (Stats, error) // makes a layer current
 }
 
 // FindRoot goes up from dir to the closest folder with an index or a Git repository.
@@ -115,23 +121,48 @@ func FindRoot(dir string) (string, error) {
 }
 
 // Open opens the index of root. It makes an empty one when there is none or when the format is old.
+// A Git worktree can use the index of its main folder, see openTree.
 func Open(root string) (*Index, error) {
+	if x, err := openTree(root); x != nil || err != nil {
+		return x, err
+	}
 	dir := filepath.Join(root, dirName)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	first := !fileExists(filepath.Join(dir, "index.db"))
+	if first && fileExists(filepath.Join(root, ".git")) { // a repository can hold a link with this name, and Shrews must not write through it
+		out, _ := (&Index{Root: root}).git(context.Background(), "ls-files", "-s", "--", ":(icase)"+dirName)
+		if strings.HasPrefix(out, "120000") || strings.Contains(out, "\n120000") {
+			return nil, fmt.Errorf("the repository holds a link in %s; remove it from Git first", dirName)
+		}
+	}
+	x, err := open(root, dir)
+	if err != nil {
 		return nil, err
 	}
 	// The folder ignores itself, so the user does not have to change .gitignore.
-	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*\n"), 0o644); err != nil {
-		return nil, err
-	}
-	x := &Index{Root: root, Log: func(string, ...any) {}}
-	var err error
-	if local := filepath.Join(root, LocalConfig); !fileExists(local) {
-		if err := os.WriteFile(local, []byte(defaultConfig), 0o644); err != nil {
-			return nil, err
+	for name, text := range map[string]string{filepath.Join(dir, ".gitignore"): "*\n", filepath.Join(root, LocalConfig): defaultConfig} {
+		if !fileExists(name) {
+			err = firstErr(err, os.WriteFile(name, []byte(text), 0o644))
 		}
 	}
-	if x.db, err = openDB(filepath.Join(dir, "index.db"), "busy_timeout(60000)", "page_size(32768)", "journal_mode(WAL)", "synchronous(OFF)", "cache_size(-65536)"); err != nil {
+	if main, _ := linked(root); first && main != "" {
+		_, e := x.db.Exec("INSERT OR REPLACE INTO meta VALUES('notice',?)", fmt.Sprintf("this worktree gets a full index of its own. To share the one of the main folder: shrews clean, then shrews -C %s index -branches", main))
+		err = firstErr(err, e)
+	}
+	if err != nil {
+		return nil, errors.Join(err, x.db.Close())
+	}
+	return x, nil
+}
+
+var indexPragmas = []string{"busy_timeout(60000)", "page_size(32768)", "synchronous(OFF)", "cache_size(-65536)"}
+
+func open(root, dir string) (*Index, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	x := &Index{Root: root, Log: func(string, ...any) {}, dir: dir}
+	var err error
+	if x.db, err = openDB(filepath.Join(dir, "index.db"), indexPragmas...); err != nil {
 		return nil, err
 	}
 	if err := x.migrate(); err != nil {
@@ -140,13 +171,22 @@ func Open(root string) (*Index, error) {
 	return x, nil
 }
 
+func isBusy(err error) bool {
+	var e *sqlite.Error
+	return errors.As(err, &e) && e.Code()&0xff == sqlite3.SQLITE_BUSY
+}
+
 func openDB(file string, pragmas ...string) (*sql.DB, error) {
+	return sql.Open("sqlite", dsn(file, pragmas...))
+}
+
+func dsn(file string, pragmas ...string) string {
 	p := filepath.ToSlash(file)
 	if p[0] != '/' { // C:/...
 		p = "/" + p
 	}
 	u := url.URL{Scheme: "file", Path: p, RawQuery: url.Values{"_txlock": {"immediate"}, "_pragma": pragmas}.Encode()}
-	return sql.Open("sqlite", u.String()) // the URL escapes characters such as # and ?
+	return u.String() // the URL escapes characters such as # and ?
 }
 
 func (x *Index) migrate() error {
@@ -156,6 +196,15 @@ func (x *Index) migrate() error {
 	}
 	if v == schemaVersion { // the usual case needs no write lock
 		return nil
+	}
+	unlock, err := x.lock(context.Background(), true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	// The file keeps this mode. Two processes that set it at the same time would stop each other.
+	if _, err := x.db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		return err
 	}
 	tx, err := x.db.Begin()
 	if err != nil {
@@ -169,7 +218,7 @@ func (x *Index) migrate() error {
 		return nil
 	}
 	if v > schemaVersion {
-		return fmt.Errorf("the index has format %d, this program needs format %d: delete the folder %s and run `shrews index`", v, schemaVersion, filepath.Join(x.Root, dirName))
+		return fmt.Errorf("the index has format %d, this program needs format %d: delete the folder %s and run `shrews index`", v, schemaVersion, x.dir)
 	}
 	if v > 0 { // the scope in meta stays
 		notice := "this version of Shrews needs a new index and makes it now"
@@ -196,7 +245,7 @@ func (x *Index) lock(ctx context.Context, wait bool) (unlock func(), err error) 
 	if !wait {
 		timeout = "busy_timeout(0)"
 	}
-	db, err := openDB(filepath.Join(x.Root, dirName, "lock.db"), timeout)
+	db, err := openDB(filepath.Join(x.dir, "lock.db"), timeout)
 	if err != nil {
 		return nil, err
 	}
@@ -208,8 +257,7 @@ func (x *Index) lock(ctx context.Context, wait bool) (unlock func(), err error) 
 			}
 			return func() { _ = tx.Rollback(); _ = db.Close() }, nil
 		}
-		var busy *sqlite.Error
-		if !wait || ctx.Err() != nil || !errors.As(err, &busy) || busy.Code()&0xff != sqlite3.SQLITE_BUSY {
+		if !wait || ctx.Err() != nil || !isBusy(err) {
 			return nil, errors.Join(err, db.Close())
 		}
 		if !told {
@@ -237,9 +285,8 @@ func Clean(root string) (bool, error) {
 	if len(content()) == 0 {
 		return false, nil
 	}
-	unlock, err := (&Index{Root: root}).lock(context.Background(), false)
-	var busy *sqlite.Error
-	if errors.As(err, &busy) && busy.Code()&0xff == sqlite3.SQLITE_BUSY {
+	unlock, err := (&Index{Root: root, dir: dir}).lock(context.Background(), false)
+	if isBusy(err) {
 		return true, errors.New("another shrews process updates the index; stop it first")
 	}
 	if err == nil { // a damaged lock file must not stop the deletion
@@ -256,10 +303,26 @@ func Clean(root string) (bool, error) {
 func (x *Index) Close() error {
 	x.mu.Lock() // an update that was told to stop can still run
 	defer x.mu.Unlock()
-	return x.db.Close()
+	err := x.db.Close()
+	if x.own != nil {
+		err = errors.Join(err, x.own.Close())
+	}
+	if x.tree {
+		err = errors.Join(err, x.base.Close())
+	}
+	return err
 }
 
-func (x *Index) path(rel string) string { return filepath.Join(x.Root, filepath.FromSlash(rel)) }
+// path gives the place of a file on the disk. The files of a layer that do not differ are in the main folder.
+func (x *Index) path(rel string) string {
+	if x.own != nil {
+		var n int
+		if x.own.db.QueryRow("SELECT 1 FROM hid WHERE path=?", rel).Scan(&n) != nil {
+			x = x.base
+		}
+	}
+	return filepath.Join(x.Root, filepath.FromSlash(rel))
+}
 
 type fileInfo struct {
 	id          int64
@@ -430,6 +493,9 @@ func (x *Index) diff(ctx context.Context, full bool) (c change, l *lister, err e
 func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if x.own != nil {
+		return x.refresh(ctx)
+	}
 	e, cmd, start := event{}, "update", time.Now()
 	if full {
 		cmd = "index"
@@ -818,7 +884,7 @@ func (x *Index) Exact(ctx context.Context) bool {
 
 // sizes returns the bytes of all files of the index, and of the text index alone.
 func (x *Index) sizes() (size, text int64) {
-	_ = filepath.WalkDir(filepath.Join(x.Root, dirName), func(p string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(x.dir, func(p string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			if i, err := d.Info(); err == nil {
 				size += i.Size()
@@ -848,6 +914,13 @@ func (x *Index) Status(ctx context.Context) (string, error) {
 	}
 	s := fmt.Sprintf("root %s\nfiles %d, definitions %d, reference groups %d\nSCIP: %d files, %d symbols\nchanged since the text index: %d files (searched live)\nparse failures: %d files (text search only)\nindex size %.1f MB (text index %.1f MB)\n",
 		x.Root, files, defs, refs, exact, syms, live, bad, float64(size)/1e6, float64(text)/1e6)
+	if x.own != nil {
+		var own int
+		if err := x.own.db.QueryRowContext(ctx, "SELECT count(*) FROM file").Scan(&own); err != nil {
+			return "", err
+		}
+		s += fmt.Sprintf("a part of the index in %s, with %d files of its own\n", x.base.Root, own)
+	}
 	local, err := x.readLocal()
 	if err != nil {
 		return "", err

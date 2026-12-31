@@ -71,7 +71,7 @@ func (x *Index) record(cmd string, e event, start time.Time, err error) {
 	if err != nil {
 		e.Err = 1
 	}
-	p := filepath.Join(x.Root, dirName, logName)
+	p := filepath.Join(x.full().dir, logName)
 	if st, err := os.Stat(p); err == nil && st.Size() > maxLog {
 		_ = os.Rename(p, p+".old")
 	}
@@ -86,7 +86,7 @@ func (x *Index) record(cmd string, e event, start time.Time, err error) {
 
 // DeleteLog removes all that the log holds.
 func (x *Index) DeleteLog() error {
-	p := filepath.Join(x.Root, dirName, logName)
+	p := filepath.Join(x.full().dir, logName)
 	for _, f := range []string{p, p + ".old"} {
 		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -147,7 +147,7 @@ func percentile[T cmp.Ordered](v []T, pct int) T {
 
 // Report writes a summary of the index and the log. The numbers of the repository are rounded and there are no names, so it is safe to share.
 func (x *Index) Report(ctx context.Context, w io.Writer) error {
-	p := filepath.Join(x.Root, dirName, logName)
+	p := filepath.Join(x.full().dir, logName)
 	groups := map[[2]int64][]event{}
 	var first event // the largest index run
 	for _, f := range []string{p + ".old", p} {

@@ -67,7 +67,7 @@ shrews merge                  # what a merge of the base branch breaks
 
 ### The screen: `shrews tui`
 
-[See each page as a recording.](https://kkuzar.github.io/Shrews/#tutorials)
+[See each page as a recording.](https://kkuzar.github.io/Shrews/docs.html#tutorials)
 
 1. Run `shrews tui` in your repository. It shows each phase of the index with a bar, the speed and the time left.
 2. The page **Index** opens when the index is ready. `✓` = ready, `✗` = left out, `!` = needs your attention. Below are the numbers of the repository.
@@ -138,7 +138,7 @@ The index is in `.shrews/`. That folder ignores itself in Git. Before each answe
 The index of another branch holds only the files that differ from yours, so it is small. After a new commit, only the files that changed are read again.
 
 ```sh
-shrews show Store.Open -in main   # the source on main; also for s, find and refs
+shrews show Store.Open -in main   # the source on main; also for s, find, refs, calls and graph
 shrews merge                      # what a merge of the base branch breaks
 shrews merge origin/release       # the same for a different branch
 ```
@@ -162,8 +162,33 @@ Git finds only the conflict in `price.go`. Shrews also finds `login.go` and `ord
 
 - Git does not store the base branch. Shrews takes the branch that lacks the fewest commits of yours; this needs Git 2.41. If it is wrong, set it: `git config branch.NAME.gh-merge-base BASE`.
 - Shrews reads only what your last `git fetch` got. It uses no network and does not change your repository.
-- Answers about another branch are never `[exact]`, except for files that are the same on both. `calls` and the graph show only your files.
+- Answers about another branch are `[exact]` only for the files that are the same on both.
 - If more than 20,000 files differ, `shrews index` does not index the branch. The first question with `-in` does it.
+
+### All local branches, and worktrees
+
+```sh
+shrews index -branches         # in the main folder of the repository; the choice stays
+shrews index -branches=false   # the end of it
+```
+
+`-branches` does two things:
+
+- `shrews index` also indexes each local branch that is not merged into `main`: only the files that differ. After a squash merge, Git does not know that a branch is merged; delete that branch.
+- Each `git worktree` uses the index of the main folder. Shrews adds only the files that differ there, also those that are not committed. All questions, the graph and the screen work as usual, and the worktree gets no `.shrews/` folder.
+
+An example with 31,678 files (417 MB) and a worktree in which 1,000 files differ:
+
+| | Space | First question |
+| --- | --- | --- |
+| an index of its own | 1.2 GB | 12 s |
+| the shared index | 43 MB | 1.2 s |
+
+- A question in a worktree also looks for changes in the main folder, so it takes about two times as long: 0.6 s and not 0.3 s in this example.
+- A worktree that already has an index keeps it. To share, run `shrews clean` in the worktree.
+- `shrews scip`, `-only`, `-exclude` and `-add` are for the main folder, and are valid for all its worktrees. The page Folders of `shrews tui` works in a worktree, and also changes the setting for all of them.
+- `shrews clean` in the main folder also ends the choice.
+- A bare repository has no main folder, so its worktrees cannot share. The same is true for a submodule and for a repository with a separate Git folder.
 
 ### How far to trust an answer
 
@@ -234,18 +259,26 @@ Without `max-size`, the limit is 2 MB. `shrews status -skipped` lists the files 
 | `exclude` | list of patterns; `!` brings something back | only installed packages are left out |
 | `max-size` | a number of MB, such as `5MB` or `0.5` | 2MB |
 
-An unknown key is an error. `max-size` in `.shrewsrc` is stronger than in `config.yaml`. The [reference](https://kkuzar.github.io/Shrews/#reference) has all rules, the files in `.shrews/`, and the formats of `graph -json` and MCP.
+An unknown key is an error. `max-size` in `.shrewsrc` is stronger than in `config.yaml`. The [reference](https://kkuzar.github.io/Shrews/docs.html#reference) has all rules, the files in `.shrews/`, and the formats of `graph -json` and MCP.
 
 A file must pass the flags, `.shrewsrc` and `.shrews/config.yaml`. While the index is partial, `shrews status` and each empty answer say so.
 
 ## Connect an agent
 
-Command line. This adds short instructions:
+Claude Code and Codex. This adds short instructions for all repositories. Run it again after an update of Shrews: it replaces only its own section.
 
 ```sh
-shrews agents -install        # Claude Code and Codex, for all repositories
-shrews agents >> CLAUDE.md    # or AGENTS.md, for one repository
+shrews agents -install
 ```
+
+Each other agent, or one repository only. `shrews agents` prints a skill in Markdown. Save it where your agent reads skills:
+
+```sh
+mkdir -p .agents/skills/shrews
+shrews agents > .agents/skills/shrews/SKILL.md
+```
+
+The instructions tell the agent when to use each question, to look at a different branch with `-in` and not with a checkout, and to run `shrews merge` before a merge or a pull request.
 
 MCP over stdio. It has one tool, and one call can hold several questions:
 
@@ -261,7 +294,7 @@ For other clients, the command is `shrews` with the argument `mcp`, or `-C /path
 
 ## Measured results
 
-Claude Sonnet 5.6 answered code questions with four sets of tools. All answers of all sets were correct, so only the cost is different. The method and more numbers are on [the page](https://kkuzar.github.io/Shrews/).
+Claude Sonnet 5.6 answered code questions with four sets of tools. All answers of all sets were correct, so only the cost is different. The method and more numbers are on [the page](https://kkuzar.github.io/Shrews/docs.html#results).
 
 | Cost of one task (tokens printed by the tools) | FFmpeg, egui, Python: 12 tasks, 2 runs | Linux: 12 tasks, 3 runs |
 | --- | --- | --- |
@@ -288,8 +321,8 @@ After that, a question takes about 0.1 s for FFmpeg and 0.6 s for Linux. For Unr
 
 ## How we test it
 
-- **Proofs.** [Lean](https://lean-lang.org) proves four properties of a model of the index, for all inputs: packed uses come back unchanged, a search reads the right block, a stop at any moment never joins words with a different state of the index, and an answer with `-in` is the answer of a checkout. The proofs are in [proofs/Shrews.lean](proofs/Shrews.lean). A test compares the bytes of the model with those of the Go code.
-- **Random cases.** The tests make random edits, commits and branches, and compare each answer with that of a new index.
+- **Proofs.** [Lean](https://lean-lang.org) proves four properties of a model of the index, for all inputs: packed uses come back unchanged, a search reads the right block, a stop at any moment never joins words with a different state of the index, and an answer about a different branch or a worktree is the answer of a checkout. The proofs are in [proofs/Shrews.lean](proofs/Shrews.lean). A test compares the bytes of the model with those of the Go code.
+- **Random cases.** The tests make random edits, commits, branches and worktrees, and compare each answer with that of a new index.
 
 A proof is about the model, not about each line of Go, SQLite, Zoekt or tree-sitter. `make proofs` runs them; it needs Lean. CI does this for each change.
 
