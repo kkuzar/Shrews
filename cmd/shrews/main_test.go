@@ -38,7 +38,11 @@ func TestCommands(t *testing.T) {
 		{"status -skipped", "0 files are larger than max-size (2 MB)"}, {"report", "refs"}, {"report -bench", "calls that fit several definitions"}, {"report -delete", ""}, {"report", "Nothing was sent"},
 	} {
 		var out bytes.Buffer
-		if err := run(context.Background(), append([]string{"-C", dir}, strings.Fields(c.args)...), nil, &out, io.Discard); err != nil {
+		var wantErr error
+		if c.args == "s Alpha" { // the partial index is empty
+			wantErr = errNoMatch
+		}
+		if err := run(context.Background(), append([]string{"-C", dir}, strings.Fields(c.args)...), nil, &out, io.Discard); err != wantErr {
 			t.Errorf("%s: %v", c.args, err)
 		}
 		if !strings.Contains(out.String(), c.want) {
@@ -298,7 +302,11 @@ func TestTerminal(t *testing.T) {
 		t.Helper()
 		out.Reset()
 		log.Reset()
-		if err := run(t.Context(), append([]string{"-C", dir}, strings.Fields(args)...), in, &out, &log); err != nil {
+		var wantErr error
+		if args == "refs nothing" {
+			wantErr = errNoMatch
+		}
+		if err := run(t.Context(), append([]string{"-C", dir}, strings.Fields(args)...), in, &out, &log); err != wantErr {
 			t.Fatalf("%s: %v", args, err)
 		}
 		return out.String(), log.String()
@@ -361,5 +369,27 @@ func TestIndexAdd(t *testing.T) {
 	}
 	if err := run(t.Context(), []string{"-C", dir, "index", "-add", ".."}, nil, io.Discard, io.Discard); err == nil {
 		t.Error("a folder outside the repository gives no error")
+	}
+}
+
+func TestExitCodes(t *testing.T) {
+	if args := os.Getenv("SHREWS_EXIT_TEST"); args != "" {
+		os.Args = append([]string{"shrews"}, strings.Fields(args)...)
+		main()
+		os.Exit(0)
+	}
+	dir := repo(t)
+	for args, want := range map[string]int{
+		"s Alpha": 0, "show Missing Beta": 0, "show Alpha Missing": 0,
+		"s Missing": 1, "find Missing": 1, "refs Missing": 1, "show Missing": 1, "calls Missing": 1,
+		"s file:[": 2, "show": 2, "invalid": 2,
+	} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestExitCodes$")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "SHREWS_EXIT_TEST="+args)
+		out, err := cmd.CombinedOutput()
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != want {
+			t.Errorf("%s: %v, want exit %d: %s", args, err, want, out)
+		}
 	}
 }

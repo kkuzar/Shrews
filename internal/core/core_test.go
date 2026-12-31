@@ -209,7 +209,7 @@ func TestResolvePlaces(t *testing.T) {
 
 func TestErrors(t *testing.T) {
 	x := setup(t)
-	for _, args := range [][]string{{}, {"show"}, {"fly", "a"}, {"s", "("}} {
+	for _, args := range [][]string{{}, {"show"}, {"fly", "a"}, {"s", "case:maybe"}, {"s", "file:[", "Open("}} {
 		if err := x.Run(context.Background(), &bytes.Buffer{}, args); err == nil {
 			t.Errorf("%v: no error", args)
 		}
@@ -535,6 +535,17 @@ func TestScope(t *testing.T) {
 // The same tree must give the same files with Git and without Git.
 func TestGitIgnoreRules(t *testing.T) {
 	root := t.TempDir()
+	write(t, root, LocalConfig, "exclude: []\n") // exercise system exclusions even with dot folders enabled
+	t.Setenv("XDG_DATA_HOME", filepath.Join(root, "data"))
+	for _, f := range []string{
+		"sub/._a.go", ".DS_Store", ".Trashes/501/a", ".AppleDouble/a", "__MACOSX/a",
+		"Thumbs.db", "ehthumbs_vista.db", "sub/DESKTOP.INI", "$RECYCLE.BIN/a", "System Volume Information/a",
+		".Trash/1000/a", ".Trash-123/a", ".local/share/Trash/files/a", "data/Trash/files/a",
+		".directory", ".nfs0123abcd", ".fuse_hidden0123abcd",
+		"Trash/code", ".Trash-tools/code", ".nfsconfig",
+	} {
+		write(t, root, f, "x")
+	}
 	write(t, root, ".gitignore", "*.log\n!keep.log\n/build\nout/\ndocs/*.tmp\n# comment\n\\#odd\n")
 	write(t, root, "sub/.gitignore", "local\n/top.txt\n")
 	for _, f := range []string{"a.log", "keep.log", "build/x.go", "sub/build/x.go", "out/a.go", "sub/out/b.go", "docs/a.tmp", "docs/in/a.tmp", "#odd", "sub/local", "sub/deep/local/z", "local", "sub/top.txt", "sub/deep/top.txt", "main.go"} {
@@ -553,7 +564,7 @@ func TestGitIgnoreRules(t *testing.T) {
 		return strings.Join(slices.Sorted(maps.Keys(l.files)), " ")
 	}
 	plain := list()
-	if want := ".gitignore docs/in/a.tmp keep.log local main.go sub/.gitignore sub/build/x.go sub/deep/top.txt"; plain != want {
+	if want := ".Trash-tools/code .gitignore .nfsconfig Trash/code docs/in/a.tmp keep.log local main.go sub/.gitignore sub/build/x.go sub/deep/top.txt"; plain != want {
 		t.Errorf("without Git\n got %s\nwant %s", plain, want)
 	}
 	git(t, root, "init", "-q")
@@ -873,9 +884,6 @@ func TestHonestAnswers(t *testing.T) {
 	}
 	has(t, ask(t, x, "show", "none.go"), "no definition of none.go")
 
-	err := x.Run(t.Context(), &bytes.Buffer{}, []string{"s", "Open("})
-	if err == nil || !strings.Contains(err.Error(), `write \( for (`) {
-		t.Error(err)
-	}
+	has(t, ask(t, x, "s", "Open("), "literal", "store/store.go")
 	has(t, ask(t, x, "s", `Open\(`), "store/store.go")
 }

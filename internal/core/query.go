@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp/syntax"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,7 +22,7 @@ import (
 // Usage describes the questions. The CLI, the MCP server and `shrews agents` all show this text.
 const Usage = `show A B C        source of one or more definitions (Name, Type.Name, file.go:Name, file.go:42); a file path gives its outline
 find WORDS        find functions, types and documents by meaning words (BM25)
-s QUERY           text or regex search. Filters: file:PATH -file:PATH lang:go case:yes "exact phrase"
+s QUERY           one regex with spaces, then separate terms on a miss. Invalid regex becomes literal text. Filters: file:PATH -file:PATH lang:go case:yes "exact phrase"
 refs NAME         who uses NAME, grouped by file, with the function that holds each use
 calls NAME        what NAME calls, and who calls NAME
 show NAME -in BRANCH   ask another branch without a checkout; it works with all questions
@@ -116,8 +116,14 @@ func cutLast(s, sep string) (string, string, bool) {
 
 // Run answers one question, such as ["show", "Open"]. Args can hold -n LIMIT.
 func (x *Index) Run(ctx context.Context, w io.Writer, args []string) error {
+	_, err := x.RunStatus(ctx, w, args)
+	return err
+}
+
+// RunStatus also reports whether at least one requested name or pattern matched.
+func (x *Index) RunStatus(ctx context.Context, w io.Writer, args []string) (bool, error) {
 	if len(args) == 0 {
-		return fmt.Errorf("no command. Use:\n%s", Usage)
+		return false, fmt.Errorf("no command. Use:\n%s", Usage)
 	}
 	m, start := &meter{Writer: w}, time.Now()
 	run := func(m *meter) error { return x.run(ctx, m, args) }
@@ -132,7 +138,7 @@ func (x *Index) Run(ctx context.Context, w io.Writer, args []string) error {
 		cmd = "s"
 	}
 	x.record(cmd, event{Tokens: m.n / 4, Miss: m.miss, Cut: m.cut, Exact: m.exact}, start, err)
-	return err
+	return err == nil && m.miss == 0, err
 }
 
 func (x *Index) run(ctx context.Context, w *meter, args []string) error {
@@ -184,7 +190,9 @@ func (x *Index) answer(ctx context.Context, w *meter, cmd string, pos []string, 
 	case "find":
 		return x.find(ctx, w, strings.Join(pos, " "), limit(8))
 	}
+	miss := 1
 	for i, p := range pos {
+		w.miss = 0
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
@@ -202,7 +210,9 @@ func (x *Index) answer(ctx context.Context, w *meter, cmd string, pos []string, 
 		if err != nil {
 			return err
 		}
+		miss = min(miss, w.miss)
 	}
+	w.miss = miss
 	return nil
 }
 
@@ -243,12 +253,12 @@ func more(w *meter, shown, total int) {
 }
 
 func (x *Index) search(ctx context.Context, w *meter, q string, n int) error {
-	hits, partial, err := x.Text(ctx, q)
-	if e := (*syntax.Error)(nil); errors.As(err, &e) {
-		return fmt.Errorf("%w. To find special characters, write \\( for ( and \\[ for [", err)
-	}
+	hits, partial, note, err := x.searchText(ctx, q)
 	if err != nil {
 		return err
+	}
+	if note != "" {
+		fmt.Fprintln(w, note)
 	}
 	if partial {
 		defer fmt.Fprintf(w, "stopped after %s: the answer is not complete. Use a longer word, or file: and lang:\n", textLimit)
@@ -258,6 +268,7 @@ func (x *Index) search(ctx context.Context, w *meter, q string, n int) error {
 		fmt.Fprintln(w, "no match [text]"+x.Note(ctx))
 		return nil
 	}
+	groups := rankText(hits)
 	last := ""
 	for _, h := range hits[:min(n, len(hits))] {
 		if h.Path != last {
@@ -269,6 +280,9 @@ func (x *Index) search(ctx context.Context, w *meter, q string, n int) error {
 		}
 	}
 	more(w, n, len(hits))
+	if len(hits) > n {
+		fmt.Fprintf(w, "definitions %d, code %d, tests %d, generated %d, docs %d\n", groups[0], groups[1], groups[2], groups[3], groups[4])
+	}
 	return nil
 }
 
@@ -481,6 +495,17 @@ func (x *Index) show(ctx context.Context, w *meter, name string, n int) error {
 			from = fmt.Sprintf(" (text from line %d)", d.Doc)
 		}
 		fmt.Fprintf(w, "%s %s %s%s\n%s\n", d.loc(), d.Kind, d.full(), from, cut(x.lines(d.File), d.Doc, end))
+		if d.lang == "rust" && d.Kind == "module" && strings.HasSuffix(d.Sig, ";") {
+			dir, file := path.Split(d.File)
+			if file != "main.rs" && file != "lib.rs" && file != "mod.rs" {
+				dir = path.Join(dir, strings.TrimSuffix(file, ".rs"))
+			}
+			base := path.Join(dir, d.Parent, d.Name)
+			var source string
+			if x.db.QueryRowContext(ctx, "SELECT path FROM file WHERE path IN (?,?)", base+".rs", base+"/mod.rs").Scan(&source) == nil {
+				fmt.Fprintln(w, "module file:", source)
+			}
+		}
 		if end < d.End {
 			fmt.Fprintf(w, "(cut at line %d of %d)\n", end, d.End)
 		}

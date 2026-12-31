@@ -60,3 +60,14 @@ jobs:
           SHREWS_ARCHIVE: dist
           SHREWS_BIN: ${{ runner.temp }}/bin
       - run: '"$RUNNER_TEMP/bin/shrews" find "resolve a name to a definition"'
+  filesystem:
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test -tags gotreesitter_no_copyleft -run '^(TestGitIgnoreRules|TestShardSidecar)$' ./internal/core

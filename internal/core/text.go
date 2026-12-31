@@ -181,6 +181,9 @@ func (x *Index) shards(ctx context.Context) []string {
 func listDir(dir, pattern string) (out []string) {
 	es, _ := os.ReadDir(dir)
 	for _, e := range es {
+		if systemFile(e.Name()) || e.IsDir() && trashDir(e.Name()) {
+			continue
+		}
 		if ok, _ := filepath.Match(pattern, e.Name()); ok {
 			out = append(out, filepath.Join(dir, e.Name()))
 		}
@@ -197,7 +200,8 @@ func (x *Index) openShards(ctx context.Context) (ss []zoekt.Searcher, err error)
 		ss, err = nil, nil
 		for _, n := range names {
 			s, e := openShard(n)
-			if err = e; err != nil {
+			if e != nil {
+				err = fmt.Errorf("cannot read text index %q: %w. Move %q aside and run `shrews index`", n, e, filepath.Dir(n))
 				break
 			}
 			ss = append(ss, s)
@@ -266,6 +270,12 @@ func restOfLine(q query.Q) query.Q {
 // Text runs a Zoekt query on the shards and, for changed files, on a small index in memory.
 // partial = true: textLimit stopped it.
 func (x *Index) Text(ctx context.Context, q string) (hits []Hit, partial bool, err error) {
+	hits, partial, _, err = x.searchText(ctx, q)
+	return hits, partial, err
+}
+
+func (x *Index) textParts(ctx context.Context, q query.Q) (hits []Hit, partial bool, err error) {
+	q = query.Map(q, restOfLine)
 	var hidden map[string]bool
 	if x.own != nil {
 		if hidden, err = x.hidden(ctx); err != nil {
@@ -285,12 +295,7 @@ func (x *Index) Text(ctx context.Context, q string) (hits []Hit, partial bool, e
 	return hits, partial, nil
 }
 
-func (x *Index) text(ctx context.Context, q string) (hits []Hit, partial bool, err error) {
-	pq, err := query.Parse(q)
-	if err != nil {
-		return nil, false, fmt.Errorf("bad search query: %w", err)
-	}
-	pq = query.Map(pq, restOfLine)
+func (x *Index) text(ctx context.Context, pq query.Q) (hits []Hit, partial bool, err error) {
 	shards, err := x.openShards(ctx)
 	if err != nil {
 		return nil, false, err

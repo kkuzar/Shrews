@@ -258,6 +258,11 @@ func (x *Index) newLister(ctx context.Context) (*lister, error) {
 	}
 	l := &lister{x: x, extra: flags.Add, files: map[string]fileInfo{}, max: cmp.Or(conf.MaxSize, local.MaxSize), slots: make(chan struct{}, 8),
 		folders: map[string]int{}, ignored: map[string]int{}, skips: map[string]string{".": ""}}
+	if data := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(data) {
+		if rel, err := filepath.Rel(x.Root, filepath.Join(data, "Trash")); err == nil && filepath.IsLocal(rel) && rel != "." {
+			l.skips[filepath.ToSlash(rel)] = filepath.ToSlash(rel) + "/"
+		}
+	}
 	if l.local, err = compile("", slices.Concat(builtin, local.Exclude)); err != nil {
 		return nil, fmt.Errorf("%s: %w", LocalConfig, err)
 	}
@@ -392,9 +397,33 @@ func (x *Index) stat(files []string, each func(i int, st stat)) {
 	wg.Wait()
 }
 
+// A shared drive can carry metadata from any OS.
+func systemFile(name string) bool {
+	if id, ok := strings.CutPrefix(name, ".nfs"); ok {
+		return len(id) >= 8 && strings.Trim(id, "0123456789abcdefABCDEF") == ""
+	}
+	return strings.HasPrefix(name, "._") || name == ".DS_Store" || name == ".directory" ||
+		strings.HasPrefix(name, ".fuse_hidden") || strings.EqualFold(name, "desktop.ini") ||
+		strings.EqualFold(name, "Thumbs.db") || strings.EqualFold(name, "ehthumbs.db") || strings.EqualFold(name, "ehthumbs_vista.db")
+}
+
+func trashDir(dir string) bool {
+	name := path.Base(dir)
+	switch name {
+	case "__MACOSX", ".Trashes", ".Trash", ".AppleDouble", ".Spotlight-V100", ".fseventsd":
+		return true
+	case "Trash":
+		return strings.HasSuffix("/"+dir, "/.local/share/Trash")
+	}
+	if uid, ok := strings.CutPrefix(name, ".Trash-"); ok {
+		return uid != "" && strings.Trim(uid, "0123456789") == ""
+	}
+	return strings.EqualFold(name, "$Recycle.Bin") || strings.EqualFold(name, "System Volume Information")
+}
+
 // wants tells if the scope has the file.
 func (l *lister) wants(rel string) bool {
-	if strings.HasPrefix(rel, dirName+"/") || strings.HasPrefix(path.Base(rel), "._") { // macOS writes a ._ file next to each file on an exFAT disk
+	if strings.HasPrefix(rel, dirName+"/") || systemFile(path.Base(rel)) {
 		return false
 	}
 	l.mu.Lock()
@@ -414,7 +443,7 @@ func (l *lister) wants(rel string) bool {
 func (l *lister) skipDir(dir string) string {
 	by, ok := l.skips[dir]
 	if !ok {
-		if by = l.skipDir(path.Dir(dir)); by == "" && match(l.local, dir, true) {
+		if by = l.skipDir(path.Dir(dir)); by == "" && (trashDir(dir) || match(l.local, dir, true)) {
 			by = dir + "/"
 		}
 		l.skips[dir] = by

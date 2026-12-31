@@ -178,9 +178,9 @@ func (w *walker) defName(n *ts.Node) *ts.Node {
 func (w *walker) kind(n *ts.Node, t string, parent int) string {
 	k := defKind[t]
 	switch t {
-	case "mod_item", "struct_specifier", "union_specifier", "enum_specifier", "class_specifier":
+	case "struct_specifier", "union_specifier", "enum_specifier", "class_specifier":
 		if n.ChildByFieldName("body", w.lang) == nil {
-			return "" // `struct foo *p` and `mod foo;` do not define foo
+			return "" // `struct foo *p` does not define foo
 		}
 	case "variable_declarator", "variable_declaration":
 		v := w.field(n, "value")
