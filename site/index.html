@@ -116,6 +116,7 @@ footer{background:var(--em);color:var(--on)}
 <li><b>Shrews:</b> v0.3. FFmpeg and Linux show the middle of 3 runs. Unreal Engine shows the mean of 2 runs: 4 min 9 s and 4 min 51 s.</li>
 <li><b>Memory for Linux:</b> Shrews 2.8 GB, Zoekt 3.9 GB, semble 14 GB. Shrews needed 1 GB for FFmpeg and 3.4 GB for Unreal Engine.</li>
 <li><b>Linux with codegraph and graphify:</b> only the core folders, 18,064 files. The full source was too much for them.</li>
+<li><b>v0.4.6 is faster:</b> 225,258 files of Unreal Engine take 1 min 4 s and 3.3 GB on an internal SSD (one run); v0.4.2 needed 2 min 42 s there. We did not measure the other rows again.</li>
 <li><b>Unreal Engine:</b> on an external USB disk. One run on an SSD took about the same time: 4 min 46 s. We did not test the other tools there.</li>
 <li><b>SCIP indexer:</b> Shrews and Zoekt need it only for exact references. Its two times are from an earlier test.</li>
 <li><b>FFmpeg with graphify:</b> it stopped with a recursion error, so we raised the limit of Python and ran it again.</li>
@@ -123,6 +124,7 @@ footer{background:var(--em);color:var(--on)}
 <li><b>Shrews：</b>v0.3。FFmpeg 和 Linux 是 3 次的中间值。Unreal Engine 是 2 次的平均值：4 分 9 秒和 4 分 51 秒。</li>
 <li><b>Linux 用的内存：</b>Shrews 2.8 GB，Zoekt 3.9 GB，semble 14 GB。Shrews 在 FFmpeg 上用 1 GB，在 Unreal Engine 上用 3.4 GB。</li>
 <li><b>codegraph 和 graphify 的 Linux：</b>只有核心文件夹，18,064 个文件。完整源码对它们来说太大。</li>
+<li><b>v0.4.6 更快：</b>225,258 个 Unreal Engine 文件，在内置 SSD 上用 1 分 4 秒和 3.3 GB 内存（跑了 1 次）；v0.4.2 在那里要 2 分 42 秒。其他行没有重新测。</li>
 <li><b>Unreal Engine：</b>放在外置 USB 磁盘上。在 SSD 上跑了一次，时间差不多：4 分 46 秒。那里没有测其他工具。</li>
 <li><b>SCIP 索引器：</b>Shrews 和 Zoekt 只有在需要精确引用时才要它。这两个时间来自以前的测试。</li>
 <li><b>graphify 的 FFmpeg：</b>它因递归太深而报错，我们调高 Python 的限制后重跑。</li>
@@ -147,7 +149,8 @@ shrews show Index.Update    <span lang="en"># source of one definition</span><sp
 shrews refs Close           <span lang="en"># who uses it, and where</span><span lang="zh"># 谁用了它，在哪里</span>
 shrews calls Index.Text     <span lang="en"># calls and callers</span><span lang="zh"># 它调用谁，谁调用它</span>
 shrews s 'Open.*err lang:go' <span lang="en"># text or regex</span><span lang="zh"># 文本或正则</span>
-shrews graph                <span lang="en"># the graph in your browser</span><span lang="zh"># 在浏览器里看图</span></pre>
+shrews graph                <span lang="en"># the graph in your browser</span><span lang="zh"># 在浏览器里看图</span>
+shrews merge                <span lang="en"># what a merge of the base branch breaks</span><span lang="zh"># 合并上级分支会弄坏什么</span></pre>
 <p class="note" lang="en"><code>shrews</code> alone makes or updates the index and ends. <code>shrews tui</code> opens the screen with the graph. <code>node_modules</code> stays out; <code>shrews index -add node_modules/react</code> adds one package. <code>shrews report -bench</code> measures Shrews on your repository and prints rounded numbers without names or paths. Nothing is sent.</p>
 <p class="note" lang="zh">只输入 <code>shrews</code> 会建立或更新索引，然后结束。<code>shrews tui</code> 打开带关系图的界面。<code>node_modules</code> 默认不索引；<code>shrews index -add node_modules/react</code> 加上一个包。<code>shrews report -bench</code> 在你的仓库上测量 Shrews，只打印取整的数字，没有名字和路径。从不上传。</p>
 <h3><span lang="en">Connect an agent</span><span lang="zh">连接 agent</span></h3>
@@ -246,6 +249,27 @@ def internal/core/store.go:237-241 func (x *Index) Close() error
 <pre>shrews s 'func.*Open lang:go'
 shrews s '"never older" file:README.md'
 shrews s 'TODO -file:third_party case:yes' </pre></div>
+<div class="tut" id="merge"><div><h3><span lang="en">Before you merge: what breaks?</span><span lang="zh">合并之前：会弄坏什么？</span></h3>
+<p lang="en">Git shows only text conflicts. <code>shrews merge</code> also shows functions that both sides changed, and changed functions that the other side uses. Here <code>login.go</code> and <code>order.go</code> merge without a conflict, and then they do not compile.</p><p lang="zh">Git 只显示文字冲突。<code>shrews merge</code> 还会显示两边都改过的函数，以及一边改了、另一边还在用的函数。这里 <code>login.go</code> 和 <code>order.go</code> 合并时没有冲突，但合并后编译不过。</p><p lang="en">Without a name, it takes the base branch. For a different one: <code>shrews merge origin/release</code>.</p><p lang="zh">不写名字就用上级分支。要看别的分支：<code>shrews merge origin/release</code>。</p></div>
+<pre>$ shrews merge
+merge main into the current branch: 1 commits, 2 files changed there, 3 here, since 53f8888714
+files with a text conflict: 1 (only committed changes)
+  price.go
+changed on both sides: 1
+  price.go:3 Price | there: func Price(n int) int -&gt; func Price(n, tax int) int
+changed there, used in files that you changed [syntax]: 1
+  price.go:3 Price: func Price(n int) int -&gt; func Price(n, tax int) int
+    used at login.go:3 price.go:5
+changed here, used in files that they changed [syntax]: 1
+  mail.go:3 Send: func Send(to string) -&gt; func Send(to, subject string)
+    used at order.go:3</pre></div>
+<div class="tut" id="branches"><div><h3><span lang="en">Ask about another branch</span><span lang="zh">问另一个分支的代码</span></h3>
+<p lang="en"><code>-in</code> answers as if you were on that branch. It works for <code>show</code>, <code>refs</code>, <code>find</code> and <code>s</code>. You do not change the branch.</p><p lang="zh"><code>-in</code> 的回答就像你在那个分支上一样。<code>show</code>、<code>refs</code>、<code>find</code> 和 <code>s</code> 都能用。你不用切换分支。</p>
+<ul lang="en"><li>On <code>main</code>: 1 index.</li><li>On a branch of <code>main</code>: 2, yours and <code>main</code>.</li><li>On a branch of a different branch: 3, yours, the base and <code>main</code>.</li></ul><ul lang="zh"><li>在 <code>main</code> 上：1 份索引。</li><li>在 <code>main</code> 的分支上：2 份，你的和 <code>main</code>。</li><li>在别的分支的分支上：3 份，你的、上级分支和 <code>main</code>。</li></ul>
+<p lang="en">The other indexes hold only the files that differ, so they are small. Git does not store the base branch, so Shrews looks for the closest one (Git 2.41 or later). You can set it.</p><p lang="zh">其他索引只存不同的文件，所以很小。Git 不记录上级分支，所以 Shrews 会找最近的那个（需要 Git 2.41 或更新）。你也可以自己设置。</p></div>
+<pre>shrews show Store.Open -in main
+shrews refs Close -in origin/release
+git config branch.login.gh-merge-base develop</pre></div>
 </div>
 </section>
 
@@ -312,7 +336,7 @@ deleted /home/me/godot/.shrews</pre></div>
 <p lang="en"><code>shrews report -bench</code> works for about one minute and longer on a very large repository. It is made for private code: counts are powers of ten, other numbers have one digit, and there is no name, path or unknown file type. Nothing is sent. Read the file, then put it in an <a href="https://github.com/kkuzar/Shrews/issues">issue</a>.</p><p lang="zh"><code>shrews report -bench</code> 大约要一分钟，很大的仓库会更久。它适合私有代码：数量只写 10 的几次方，其他数字只留一位，没有名字、路径和不认识的文件类型。什么都不会上传。先自己看一遍文件，再贴到 <a href="https://github.com/kkuzar/Shrews/issues">issue</a> 里。</p></div>
 <pre>$ shrews report -bench &gt;&gt; shrews.txt
 
-repository    10^5 files, 10^6 definitions, 10^7 references, 10^6 names
+repository    10^5 files, 10^6 definitions, 10^7 references
 index         database ~4 GB, text ~6 GB, SCIP no
 …
 check for changed files ~30 s
@@ -334,7 +358,8 @@ shrews: SCIP: 23 files, 1279 symbols, 0 stale or unknown files skipped</pre></di
 <pre>shrews graph                          # open it in the browser
 shrews graph Index.Update -depth 2    # around one symbol
 shrews graph -level file -html g.html # one page to share
-shrews graph -json &gt; graph.json</pre></div>
+shrews graph -json &gt; graph.json
+shrews graph -new                     # large repository: make the map again</pre></div>
 </div>
 </section>
 
@@ -378,11 +403,11 @@ max-size 5MB</pre>
 <h3><span lang="en">Which setting wins?</span><span lang="zh">哪个配置优先？</span></h3>
 <div class="scroll"><table><thead><tr><th class="name"><span lang="en">Setting</span><span lang="zh">配置</span></th><th><span lang="en">For whom</span><span lang="zh">对谁有效</span></th><th><span lang="en">Rule</span><span lang="zh">规则</span></th></tr></thead><tbody><tr><td class="name"><code>.gitignore</code></td><td><span lang="en">all</span><span lang="zh">所有人</span></td><td><span lang="en">A file that it ignores is not in the index. Only <code>-add</code> is stronger.</span><span lang="zh">它忽略的文件不索引。只有 <code>-add</code> 比它优先。</span></td></tr><tr><td class="name"><span lang="en">built in</span><span lang="zh">内置规则</span></td><td><span lang="en">all</span><span lang="zh">所有人</span></td><td><span lang="en"><code>node_modules/</code>, <code>.venv/</code> and <code>__pycache__/</code> are left out. <code>"!node_modules/"</code> in <code>config.yaml</code>, <code>-only</code> or <code>-add</code> brings one back.</span><span lang="zh">不索引 <code>node_modules/</code>、<code>.venv/</code> 和 <code>__pycache__/</code>。用 <code>config.yaml</code> 里的 <code>"!node_modules/"</code>、<code>-only</code> 或 <code>-add</code> 可以加回来。</span></td></tr><tr><td class="name"><code>.shrewsrc</code></td><td><span lang="en">the team</span><span lang="zh">全队</span></td><td><span lang="en">A file must pass it. Its <code>max-size</code> is stronger than yours.</span><span lang="zh">文件必须通过它。它的 <code>max-size</code> 比你的优先。</span></td></tr><tr><td class="name"><code>.shrews/config.yaml</code></td><td><span lang="en">you</span><span lang="zh">你</span></td><td><span lang="en">A file must pass it too. It can make the index smaller, but not larger than the team file.</span><span lang="zh">文件也必须通过它。它可以让索引更小，不能比团队文件更大。</span></td></tr><tr><td class="name"><code>-only</code> <code>-exclude</code></td><td><span lang="en">you, until <code>-all</code></span><span lang="zh">你，直到用 <code>-all</code></span></td><td><span lang="en">A file must pass the flags too.</span><span lang="zh">文件也必须通过这些参数。</span></td></tr><tr><td class="name"><code>-add</code></td><td><span lang="en">you, until <code>-all</code></span><span lang="zh">你，直到用 <code>-all</code></span></td><td><span lang="en">This folder or file is in the index too. Only the <code>exclude</code> lines of <code>.shrewsrc</code>, <code>-exclude</code>, <code>max-size</code> and a <code>.gitignore</code> inside the folder still count.</span><span lang="zh">这个文件夹或文件也会索引。只有 <code>.shrewsrc</code> 的 <code>exclude</code>、<code>-exclude</code>、<code>max-size</code> 和文件夹里面的 <code>.gitignore</code> 仍然有效。</span></td></tr></tbody></table></div>
 <p style="margin-top:14px" lang="en">One exception: when <code>.shrewsrc</code>, <code>include</code> or <code>-only</code> names a dot folder such as <code>.vscode</code>, the default rule <code>.*/</code> does not stop it. After a change of a file, run <code>shrews index</code>. <code>shrews status</code> shows the settings that are in use.</p><p style="margin-top:14px" lang="zh">一个例外：<code>.shrewsrc</code>、<code>include</code> 或 <code>-only</code> 写明了点开头的文件夹（例如 <code>.vscode</code>），默认规则 <code>.*/</code> 就不会挡住它。改完文件后运行 <code>shrews index</code>。<code>shrews status</code> 显示现在生效的配置。</p><h3><span lang="en">Files in .shrews/</span><span lang="zh">.shrews/ 里的文件</span></h3>
-<div class="scroll"><table><thead><tr><th class="name"><span lang="en">File</span><span lang="zh">文件</span></th><th><span lang="en">Content</span><span lang="zh">内容</span></th><th><span lang="en">After <code>shrews clean</code></span><span lang="zh"><code>shrews clean</code> 之后</span></th></tr></thead><tbody><tr><td class="name"><code>config.yaml</code></td><td><span lang="en">your settings</span><span lang="zh">你的配置</span></td><td><span lang="en">stays</span><span lang="zh">保留</span></td></tr><tr><td class="name"><code>index.db</code></td><td><span lang="en">definitions, uses, calls and words; the graph comes from here</span><span lang="zh">定义、引用、调用和单词；图也从这里来</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>zoekt-*/</code></td><td><span lang="en">the text index</span><span lang="zh">文本索引</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>log.jsonl</code></td><td><span lang="en">speed and hit rates, only numbers; <code>SHREWS_LOG=off</code> stops it</span><span lang="zh">速度和命中率，只有数字；<code>SHREWS_LOG=off</code> 关闭它</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>progress.json</code> <code>lock.db</code></td><td><span lang="en">the progress of an index that runs, and the lock for one writer</span><span lang="zh">正在建的索引的进度，和写入锁</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr></tbody></table></div>
+<div class="scroll"><table><thead><tr><th class="name"><span lang="en">File</span><span lang="zh">文件</span></th><th><span lang="en">Content</span><span lang="zh">内容</span></th><th><span lang="en">After <code>shrews clean</code></span><span lang="zh"><code>shrews clean</code> 之后</span></th></tr></thead><tbody><tr><td class="name"><code>config.yaml</code></td><td><span lang="en">your settings</span><span lang="zh">你的配置</span></td><td><span lang="en">stays</span><span lang="zh">保留</span></td></tr><tr><td class="name"><code>index.db</code></td><td><span lang="en">definitions, uses and calls; the graph comes from here</span><span lang="zh">定义、引用和调用；图也从这里来</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>branches/</code></td><td><span lang="en">the files of the base and the main branch that differ from yours, with their index</span><span lang="zh">上级分支和主分支里与你不同的文件，和它们的索引</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>words-*.db</code></td><td><span lang="en">the words of <code>find</code></span><span lang="zh"><code>find</code> 用的单词</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>zoekt-*/</code></td><td><span lang="en">the text index</span><span lang="zh">文本索引</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>log.jsonl</code></td><td><span lang="en">speed and hit rates, only numbers; <code>SHREWS_LOG=off</code> stops it</span><span lang="zh">速度和命中率，只有数字；<code>SHREWS_LOG=off</code> 关闭它</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>progress.json</code> <code>lock.db</code></td><td><span lang="en">the progress of an index that runs, and the lock for one writer</span><span lang="zh">正在建的索引的进度，和写入锁</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr></tbody></table></div>
 <p style="margin-top:14px" lang="en">Only <code>config.yaml</code> is for you to edit. The format of the other files can change in each version.</p><p style="margin-top:14px" lang="zh">只有 <code>config.yaml</code> 是给你改的。其他文件的格式每个版本都可能变。</p><div class="two">
 <div>
 <h3><span lang="en">shrews graph -json</span><span lang="zh">shrews graph -json</span></h3>
-<p lang="en">For your own tools. <code>in</code> and <code>out</code> count the connections of a node. In an edge, <code>s</code> uses <code>t</code>, <code>n</code> times, and <code>p</code> tells how far to trust it. <code>truncated</code> = there is more than <code>-limit</code>.</p><p lang="zh">给你自己的工具用。<code>in</code> 和 <code>out</code> 是节点的连接数。在 edge 里，<code>s</code> 使用了 <code>t</code>，共 <code>n</code> 次，<code>p</code> 表示可信程度。<code>truncated</code> 表示超过了 <code>-limit</code>，没有全部列出。</p>
+<p lang="en">For your own tools. <code>in</code> and <code>out</code> count the connections of a node. In an edge, <code>s</code> uses <code>t</code>, <code>n</code> times, and <code>p</code> tells how far to trust it. <code>truncated</code> = there is more than <code>-limit</code>. <code>old</code> = the map is from before the last change; <code>-new</code> makes it new. <code>part</code> = <code>in</code> and <code>out</code> of this node are not the full numbers.</p><p lang="zh">给你自己的工具用。<code>in</code> 和 <code>out</code> 是节点的连接数。在 edge 里，<code>s</code> 使用了 <code>t</code>，共 <code>n</code> 次，<code>p</code> 表示可信程度。<code>truncated</code> 表示超过了 <code>-limit</code>，没有全部列出。<code>old</code> 表示图是上次改动之前的，<code>-new</code> 会重新做。<code>part</code> 表示这个节点的 <code>in</code> 和 <code>out</code> 不是完整的数字。</p>
 </div>
 <pre>{"root": "Shrews", "level": "symbol",
  "focus": "Index.SetFolder", "truncated": true,
@@ -410,11 +435,13 @@ max-size 5MB</pre>
 <ul lang="en">
 <li><b>Words, not ideas.</b> <code>find</code> compares words. When your words are not in the code, an embeddings tool such as semble finds more. The table above shows it.</li>
 <li><b>Very large repositories.</b> Shrews examines all files for changes before each answer. For the 98,000 files of Linux a question takes about 0.6 s, and more when the computer is busy. For 228,000 files of Unreal Engine on an external USB disk it takes 27 to 39 s.</li>
+<li><b>Other branches.</b> <code>merge</code> compares names, not types, so it can show a use of a different function with the same name. It uses what your last <code>git fetch</code> got. <code>calls</code> and the graph show only your files.</li>
 <li><b>SCIP data has an age.</b> In files that change later, Shrews uses the syntax tree. The import compares the content, not the file times, but a small change inside one line can stay unseen. Run <code>shrews scip</code> again after large changes.</li>
 </ul>
 <ul lang="zh">
 <li><b>比较单词，不懂意思。</b><code>find</code> 只比较单词。你用的词不在代码里时，semble 这类向量工具找得更多。上面的表格能看到。</li>
 <li><b>很大的仓库。</b>每次回答前，Shrews 要检查所有文件有没有变。Linux 有 98,000 个文件，每次提问大约 0.6 秒；电脑忙时会更久。Unreal Engine 有 228,000 个文件，放在外置 USB 磁盘上，每次提问要 27 到 39 秒。</li>
+<li><b>其他分支。</b><code>merge</code> 比较的是名字，不是类型，所以可能显示同名的另一个函数。它只用你上次 <code>git fetch</code> 拿到的内容。<code>calls</code> 和图只显示你自己的文件。</li>
 <li><b>SCIP 数据会变旧。</b>之后改过的文件，Shrews 改用语法树。导入时比较的是内容，不是文件时间；但只在一行里的小改动可能看不出来。大改之后请再运行 <code>shrews scip</code>。</li>
 </ul>
 <ul lang="en">

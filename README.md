@@ -60,6 +60,7 @@ shrews refs Open              # who uses it, and in which function
 shrews calls Open             # what it calls, and who calls it
 shrews s 'func.*Open lang:go' # text or regex search
 shrews graph                  # the relationship view in your browser
+shrews merge                  # what a merge of the base branch breaks
 ```
 
 `shrews` without a command needs a terminal. In a script, use `shrews index`. It prints a short result and ends; `shrews tui` opens the screen.
@@ -123,6 +124,46 @@ internal/core/store.go
 The index is in `.shrews/`. That folder ignores itself in Git. Before each answer, Shrews reads the changed files again, so an answer is never older than your last save.
 
 `shrews clean` deletes the index, the graph data, the SCIP data and the local log of the repository. It keeps your settings in `.shrews/config.yaml`, it does not touch your source code, and it stops if another process updates the index. The next question or `shrews index` makes a new index.
+
+### Other branches and merges
+
+`shrews index` also indexes the branches that you will probably merge with:
+
+| You are on | Indexes |
+| --- | --- |
+| `main` or `master` | 1: your files |
+| a branch of `main` | 2: your files, `main` |
+| a branch of a different branch | 3: your files, the base branch, `main` |
+
+The index of another branch holds only the files that differ from yours, so it is small. After a new commit, only the files that changed are read again.
+
+```sh
+shrews show Store.Open -in main   # the source on main; also for s, find and refs
+shrews merge                      # what a merge of the base branch breaks
+shrews merge origin/release       # the same for a different branch
+```
+
+```
+$ shrews merge
+merge main into the current branch: 1 commits, 2 files changed there, 3 here, since 53f8888714
+files with a text conflict: 1 (only committed changes)
+  price.go
+changed on both sides: 1
+  price.go:3 Price | there: func Price(n int) int -> func Price(n, tax int) int
+changed there, used in files that you changed [syntax]: 1
+  price.go:3 Price: func Price(n int) int -> func Price(n, tax int) int
+    used at login.go:3 price.go:5
+changed here, used in files that they changed [syntax]: 1
+  mail.go:3 Send: func Send(to string) -> func Send(to, subject string)
+    used at order.go:3
+```
+
+Git finds only the conflict in `price.go`. Shrews also finds `login.go` and `order.go`, which merge without a conflict and then do not compile.
+
+- Git does not store the base branch. Shrews takes the branch that lacks the fewest commits of yours; this needs Git 2.41. If it is wrong, set it: `git config branch.NAME.gh-merge-base BASE`.
+- Shrews reads only what your last `git fetch` got. It uses no network and does not change your repository.
+- Answers about another branch are never `[exact]`, except for files that are the same on both. `calls` and the graph show only your files.
+- If more than 20,000 files differ, `shrews index` does not index the branch. The first question with `-in` does it.
 
 ### How far to trust an answer
 
@@ -216,7 +257,7 @@ For other clients, the command is `shrews` with the argument `mcp`, or `-C /path
 
 ## The relationship view
 
-`shrews graph` opens a page on localhost with folders, files or symbols, as a graph or as a matrix. Full lines are exact, broken lines are syntax. `shrews graph -html graph.html` writes one file that you can share. [This is the graph of Shrews](https://kkuzar.github.io/Shrews/demo.html).
+`shrews graph` opens a page on localhost with folders, files or symbols, as a graph or as a matrix. Full lines are exact, broken lines are syntax. `shrews graph -html graph.html` writes one file that you can share. On a very large repository, the map after a change is the old one, with a note; `shrews graph -new` makes it new. The graph around a name is always current. [This is the graph of Shrews](https://kkuzar.github.io/Shrews/demo.html).
 
 ## Measured results
 
@@ -239,6 +280,10 @@ Time and disk space for the first index with v0.3:
 | Linux, 98,020 files | 1 min 49 s | 5.7 GB | 2.8 GB |
 | Unreal Engine, 228,022 files, on an external USB disk | 4 min 30 s | 10 GB | 3.4 GB |
 
+v0.4.6 is faster. On an internal SSD, 225,258 files of Unreal Engine take 1 min 4 s and 3.3 GB of memory; v0.4.2 needed 2 min 42 s. We did not measure the other rows again.
+
+The first command after the update to v0.4.6 makes the index again. Your settings stay. For `[exact]` answers, run `shrews scip` again.
+
 After that, a question takes about 0.1 s for FFmpeg and 0.6 s for Linux. For Unreal Engine on the USB disk it takes 27 to 39 s, because Shrews first looks for changed files.
 
 ## Limits
@@ -247,7 +292,7 @@ After that, a question takes about 0.1 s for FFmpeg and 0.6 s for Linux. For Unr
 - SCIP data is from the time of the run. In files that changed later, Shrews uses the syntax tree. `shrews scip` finds these files by their content, not by their times. A small change inside one line can stay unseen. Run `shrews scip` again after large changes.
 - `find` compares words (with word stems), not ideas. An embeddings tool such as semble finds more when your words are not in the code.
 - The tree-sitter port is not byte-for-byte equal to the C version. On about 3,850 real files it gave the same definitions in 14 of the languages, and small differences in C#, Kotlin, Swift and TypeScript, most of them in files with syntax that one of the grammars does not know. A file that does not parse stays in the text search.
-- On a very large repository (the Linux kernel, 98,000 files) each question takes about 0.6 s, and more on a busy computer, because Shrews examines all files for changes. The symbol graph of the full kernel is too large for the view; give a focus or index a part.
+- On a very large repository (the Linux kernel, 98,000 files) each question takes about 0.6 s, and more on a busy computer, because Shrews examines all files for changes. Without a focus, the symbol graph shows at most the 2,000 symbols with the most connections.
 - Do not put the index on a network drive: SQLite locks are not reliable there.
 
 ## Help to improve Shrews
