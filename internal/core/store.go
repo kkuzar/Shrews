@@ -10,16 +10,18 @@ import (
 	"hash/fnv"
 	"io"
 	"io/fs"
+	"iter"
 	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
-	"strconv"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/sourcegraph/zoekt/index"
 	"modernc.org/sqlite" // pure Go SQLite driver
@@ -28,33 +30,38 @@ import (
 
 const (
 	dirName       = ".shrews"
-	schemaVersion = 1
+	schemaVersion = 2
 	maxFileSize   = 2 << 20
 	// Above this number of changed files, a query rebuilds the text index too.
 	maxOverlay = 500
+	// Source that waits for the writer: 4096 files, but not more than 64 MB. A slow file must not stop the others.
+	maxWaiting, waitUnit = 4096, 16 << 10
 )
 
-// def.id is never used twice, so an old id cannot show a different definition.
+// def.id and file.id are never used twice, so an old id cannot show a different definition or file.
+// file.def is the id of its first definition; the others follow. file.uses is the number of its uses in the segments, see uses.go.
+// mapfile, link, top and hop are the stored map, see graph.go.
 // sym.stale = 1: the file that defines the symbol changed after the SCIP run.
 // zok = 1: the Zoekt shards hold this version of the file. scip = 1: the SCIP data is for this version.
 const schema = `
-CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT);
-CREATE TABLE file(id INTEGER PRIMARY KEY, path TEXT UNIQUE, lang TEXT, size INT, mtime INT, hash INT, zok INT DEFAULT 0, scip INT DEFAULT 0, err TEXT DEFAULT '');
-CREATE TABLE name(id INTEGER PRIMARY KEY, text TEXT UNIQUE);
+CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE file(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT UNIQUE, lang TEXT, size INT, mtime INT, hash INT, def INT, uses INT, zok INT DEFAULT 0, scip INT DEFAULT 0, err TEXT DEFAULT '');
 CREATE TABLE def(id INTEGER PRIMARY KEY AUTOINCREMENT, file INT, name TEXT, parent TEXT, kind TEXT, doc INT, line INT, end INT, sig TEXT);
-CREATE TABLE ref(name INT, file INT, def INT, call INT, lines TEXT);
-CREATE VIRTUAL TABLE ft USING fts5(name, path, body, content='', contentless_delete=1, tokenize='porter');
+CREATE TABLE seg(id INTEGER PRIMARY KEY AUTOINCREMENT, n INT);
+CREATE TABLE post(seg INT, first TEXT, data BLOB);
 CREATE TABLE sym(id INTEGER PRIMARY KEY, symbol TEXT UNIQUE, name TEXT, parent TEXT, path TEXT DEFAULT '', line INT DEFAULT 0, stale INT DEFAULT 0);
 CREATE TABLE occ(sym INT, file INT, def INT, line INT);
+CREATE TABLE mapfile(id INTEGER PRIMARY KEY, path TEXT, lang TEXT);
+CREATE TABLE link(s INT, t INT, n INT, exact INT);
+CREATE TABLE top(def INTEGER PRIMARY KEY, used INT, uses INT);
+CREATE TABLE hop(s INT, t INT, n INT, exact INT);
 `
 
 // indexes are apart from the tables, because the first build is faster when it adds them at the end.
 var indexes = map[string]string{
 	"def_name": "def(name)",
 	"def_file": "def(file)",
-	"ref_name": "ref(name)",
-	"ref_file": "ref(file)",
-	"ref_def":  "ref(def) WHERE def > 0",
+	"post_seg": "post(seg, first)",
 	"sym_name": "sym(name)",
 	"sym_path": "sym(path)",
 	"occ_sym":  "occ(sym)",
@@ -79,7 +86,6 @@ type Index struct {
 	Live    func(State)                   // shows the progress on a terminal, N = 0 at the end; nil = it goes to Log
 	db      *sql.DB
 	mu      sync.Mutex
-	g       *graph
 	folders map[string]int // see lister
 }
 
@@ -158,8 +164,17 @@ func (x *Index) migrate() error {
 	if v == schemaVersion {
 		return nil
 	}
-	if v != 0 {
+	if v > schemaVersion {
 		return fmt.Errorf("the index has format %d, this program needs format %d: delete the folder %s and run `shrews index`", v, schemaVersion, filepath.Join(x.Root, dirName))
+	}
+	if v > 0 { // the scope in meta stays
+		notice := "this version of Shrews needs a new index and makes it now"
+		if x.Exact(context.Background()) {
+			notice += "; for [exact] answers, run `shrews scip` again after it"
+		}
+		if _, err := tx.Exec("DROP TABLE file; DROP TABLE name; DROP TABLE def; DROP TABLE ref; DROP TABLE ft; DROP TABLE sym; DROP TABLE occ; DELETE FROM meta WHERE k='zoekt'; INSERT INTO meta VALUES('notice',?)", notice); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(schema + fmt.Sprintf("PRAGMA user_version=%d;", schemaVersion)); err != nil {
 		return err
@@ -252,13 +267,12 @@ type fileInfo struct {
 
 type parsed struct {
 	fileInfo
-	lang  string
-	defs  []Def
-	refs  []Ref
-	text  [][3]string // name, path and body words of each definition
-	lines []string    // line list of each reference
-	err   error
-	doc   *index.Document
+	lang string
+	defs []Def
+	uses []use       // without the number of the file
+	text [][3]string // name, path and body words of each definition
+	err  error
+	doc  *index.Document
 }
 
 const binaryPart = 8000 // a file with a 0 in this part is binary, as in Git
@@ -308,7 +322,11 @@ func (x *Index) read(f fileInfo, keep bool) *parsed {
 		return p
 	}
 	if p.lang = langOf(f.path, src); p.lang != "" {
-		p.defs, p.refs, p.err = parse(p.lang, src)
+		var refs []Ref
+		p.defs, refs, p.err = parse(p.lang, src)
+		for _, r := range refs {
+			p.uses = append(p.uses, use{name: r.Name, def: r.Def + 1, call: r.Call, at: packLines(r.Lines)})
+		}
 	}
 	if len(p.defs) == 0 {
 		// Documents and unsupported languages: the file is one block for `find`.
@@ -322,17 +340,6 @@ func (x *Index) read(f fileInfo, keep bool) *parsed {
 			continue
 		}
 		p.text = append(p.text, [3]string{split(d.Name + " " + d.Parent), dir, split(blockText(src, d))})
-	}
-	var b strings.Builder
-	for _, r := range p.refs {
-		b.Reset()
-		for i, l := range r.Lines {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			b.WriteString(strconv.Itoa(l))
-		}
-		p.lines = append(p.lines, b.String())
 	}
 	return p
 }
@@ -354,10 +361,11 @@ func (s Stats) Skipped() string {
 }
 
 type change struct {
-	todo map[string]fileInfo
-	gone []int64
-	same []fileInfo // new time, old content: after `git checkout` and back, for example
-	text bool       // the text index must be built again
+	todo  map[string]fileInfo
+	gone  []int64
+	same  []fileInfo // new time, old content: after `git checkout` and back, for example
+	text  bool       // the text index must be built again
+	words bool       // the words of `find` are lost
 }
 
 // diff compares the disk with the index.
@@ -406,6 +414,11 @@ func (x *Index) diff(ctx context.Context, full bool) (c change, l *lister, err e
 	live += len(c.todo)
 	lost := inShards > 0 && len(x.shards(ctx)) == 0 // someone deleted the shards
 	c.text = lost || live > maxOverlay || full && (live > 0 || len(c.gone) > 0)
+	if db, _, _ := x.words(ctx); db != nil {
+		_ = db.Close()
+	} else {
+		c.words = len(l.files) > len(c.todo)
+	}
 	return c, l, rows.Err()
 }
 
@@ -421,6 +434,13 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 		e.Files, e.Changed, e.Failed, e.Skipped = st.Files, st.Updated+st.Removed, st.Failed, st.TooLarge
 		x.record(cmd, e, start, err)
 	}()
+	var notice string // from migrate, perhaps in a process that made no update
+	if x.db.QueryRowContext(ctx, "SELECT v FROM meta WHERE k='notice'").Scan(&notice) == nil {
+		x.Log("%s", notice)
+		if _, err := x.db.ExecContext(ctx, "DELETE FROM meta WHERE k='notice'"); err != nil {
+			return st, err
+		}
+	}
 	var c change
 	var l *lister
 	var pr *progress
@@ -438,7 +458,7 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 		if c, l, err = x.diff(ctx, full); err != nil {
 			return st, err
 		}
-		if locked || len(c.todo)+len(c.gone)+len(c.same) == 0 && !c.text {
+		if locked || len(c.todo)+len(c.gone)+len(c.same) == 0 && !c.text && !c.words {
 			break
 		} // else compare again with the lock: another process can have done the work
 	}
@@ -458,6 +478,9 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 	if full && st.Out > 0 && x.Live == nil {
 		x.Log("left out: %d folders and files, see `shrews status`", st.Out)
 	}
+	if c.words {
+		c.todo = l.files // apply keeps the rows of the files that did not change
+	}
 	var tb *textBuild
 	if len(c.todo)+len(c.gone) > 0 {
 		if len(c.todo) > maxOverlay && x.Live == nil {
@@ -468,13 +491,12 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 				return st, err
 			}
 		}
-		if st.Failed, err = x.apply(ctx, pr, tb, c.todo, c.gone); err != nil {
+		if st.Failed, err = x.apply(ctx, pr, tb, c); err != nil {
 			if tb != nil {
 				tb.abort()
 			}
 			return st, err
 		}
-		x.g = nil
 		e.Save = time.Since(pr.now.Start).Milliseconds() // the last phase of apply
 		e.Parse = time.Since(start).Milliseconds() - e.List - e.Save
 	}
@@ -496,20 +518,29 @@ const readError = "read: "
 
 // apply parses files in parallel and writes them in one transaction, in the order of their paths.
 // With tb, it also gives them to the text index.
-func (x *Index) apply(ctx context.Context, pr *progress, tb *textBuild, todo map[string]fileInfo, gone []int64) (failed int, err error) {
+func (x *Index) apply(ctx context.Context, pr *progress, tb *textBuild, c change) (failed int, err error) {
+	defer debug.SetGCPercent(debug.SetGCPercent(50)) // 20% less memory on Unreal Engine, at the same speed
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	pr.begin(phaseParse, len(todo))
+	pr.begin(phaseParse, len(c.todo))
 	type job struct {
 		fileInfo
 		out chan *parsed // with space for one result, so a worker never waits
 	}
-	in, order := make(chan job), make(chan job, 256)
+	in, order, waiting := make(chan job), make(chan job, maxWaiting), make(chan struct{}, maxWaiting)
+	room := func(f fileInfo) int { return int(min(f.size/waitUnit+1, maxWaiting)) }
 	go func() {
 		defer close(in)
 		defer close(order)
-		for _, name := range sortedKeys(todo) { // neighbours on the disk are faster to read
-			j := job{todo[name], make(chan *parsed, 1)}
+		for _, name := range sortedKeys(c.todo) { // neighbours on the disk are faster to read
+			j := job{c.todo[name], make(chan *parsed, 1)}
+			for range room(j.fileInfo) {
+				select {
+				case waiting <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
+			}
 			for _, c := range []chan job{order, in} {
 				select {
 				case c <- j:
@@ -527,17 +558,7 @@ func (x *Index) apply(ctx context.Context, pr *progress, tb *textBuild, todo map
 			}
 		}()
 	}
-	docs, textDone := make(chan index.Document, 64), make(chan error, 1)
-	go func() {
-		var err error
-		for d := range docs {
-			if err == nil {
-				err = tb.add(d)
-			}
-		}
-		textDone <- err
-	}()
-	endText := sync.OnceValue(func() error { close(docs); return <-textDone })
+	addText, endText := sink(64, func(d *index.Document) error { return tb.add(*d) })
 	defer endText() //nolint:errcheck // the good path looks at the error
 
 	tx, err := x.db.BeginTx(ctx, nil)
@@ -550,10 +571,6 @@ func (x *Index) apply(ctx context.Context, pr *progress, tb *textBuild, todo map
 		return 0, err
 	}
 	if old == 0 {
-		// The first build changes the same pages many times: more memory writes them to the disk less often.
-		if _, err := tx.Exec("PRAGMA cache_size=-262144"); err != nil {
-			return 0, err
-		}
 		for name := range indexes {
 			if _, err := tx.Exec("DROP INDEX " + name); err != nil {
 				return 0, err
@@ -564,7 +581,13 @@ func (x *Index) apply(ctx context.Context, pr *progress, tb *textBuild, todo map
 	if err != nil {
 		return 0, err
 	}
-	for _, id := range gone {
+	defer w.uses.end() //nolint:errcheck // see endText
+	if w.words, err = x.changeWords(ctx, old == 0 || c.words); err != nil {
+		return 0, err
+	}
+	defer w.words.close()
+	w.keep = c.words
+	for _, id := range c.gone {
 		if err := w.remove(id); err != nil {
 			return 0, err
 		}
@@ -577,7 +600,10 @@ func (x *Index) apply(ctx context.Context, pr *progress, tb *textBuild, todo map
 			return 0, ctx.Err()
 		}
 		if p.doc != nil {
-			docs <- *p.doc
+			addText(p.doc)
+		}
+		for range room(j.fileInfo) {
+			<-waiting
 		}
 		if errors.Is(p.err, fs.ErrNotExist) {
 			continue // deleted after we listed it
@@ -597,122 +623,116 @@ func (x *Index) apply(ctx context.Context, pr *progress, tb *textBuild, todo map
 		return 0, err
 	}
 	pr.begin(phaseSave, 0)
+	if err := w.uses.join(); err != nil {
+		return 0, err
+	}
+	w.uses.flush()
+	if err := w.uses.end(); err != nil {
+		return 0, err
+	}
 	if old == 0 {
 		if err := addIndexes(tx); err != nil {
 			return 0, err
 		}
-		if _, err := tx.Exec("PRAGMA cache_size=-65536"); err != nil {
-			return 0, err
-		}
 	}
-	if _, err := tx.Exec("INSERT INTO meta VALUES('gen',1) ON CONFLICT(k) DO UPDATE SET v=v+1"); err != nil {
+	if err := w.words.commit(); err != nil {
 		return 0, err
 	}
-	return failed, tx.Commit()
+	if _, err := tx.Exec("INSERT INTO meta VALUES('gen',1) ON CONFLICT(k) DO UPDATE SET v=v+1; INSERT OR REPLACE INTO meta VALUES('words',?)",
+		fmt.Sprint(w.words.file, " ", w.words.n)); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	if w.words.n == 1 {
+		x.dropWords(w.words.file)
+	}
+	return failed, nil
 }
 
 type writer struct {
-	tx                                         *sql.Tx
-	file, def, ref, ft, name, nameID, idByPath *sql.Stmt
-	names                                      map[string]int64
+	tx                        *sql.Tx
+	file, def, idByPath, same *sql.Stmt
+	uses                      *packer
+	words                     *wordWriter
+	keep                      bool  // only the words of a file are new when its content is the same
+	next                      int64 // id of the next definition
 }
 
-func newWriter(tx *sql.Tx) (*writer, error) {
-	w := &writer{tx: tx, names: map[string]int64{}}
+func newWriter(tx *sql.Tx) (w *writer, err error) {
+	w = &writer{tx: tx}
 	for _, s := range []struct {
 		p **sql.Stmt
 		q string
 	}{
-		{&w.file, "INSERT INTO file(path,lang,size,mtime,hash,err) VALUES(?,?,?,?,?,?)"},
-		{&w.def, "INSERT INTO def(file,name,parent,kind,doc,line,end,sig) VALUES(?,?,?,?,?,?,?,?)"},
-		{&w.ref, "INSERT INTO ref VALUES(?,?,?,?,?)"},
-		{&w.ft, "INSERT INTO ft(rowid,name,path,body) VALUES(?,?,?,?)"},
-		{&w.name, "INSERT INTO name(text) VALUES(?) ON CONFLICT DO NOTHING"},
-		{&w.nameID, "SELECT id FROM name WHERE text=?"},
+		{&w.file, "INSERT INTO file(path,lang,size,mtime,hash,def,uses,err) VALUES(?,?,?,?,?,?,?,?)"},
+		{&w.def, "INSERT INTO def VALUES(?,?,?,?,?,?,?,?,?)"},
 		{&w.idByPath, "SELECT id FROM file WHERE path=?"},
+		{&w.same, "SELECT def FROM file WHERE path=? AND hash=? AND err=?"},
 	} {
-		st, err := tx.Prepare(s.q)
-		if err != nil {
+		if *s.p, err = tx.Prepare(s.q); err != nil {
 			return nil, err
 		}
-		*s.p = st
 	}
-	return w, nil
+	if err := tx.QueryRow("SELECT coalesce(max(seq),0)+1 FROM sqlite_sequence WHERE name='def'").Scan(&w.next); err != nil {
+		return nil, err
+	}
+	w.uses, err = newPacker(tx)
+	return w, err
 }
 
+// remove deletes the rows of a file. Its uses stay in their segment, see packer.join.
 func (w *writer) remove(id int64) error {
-	for _, q := range []string{
-		"UPDATE sym SET stale=1 WHERE path=(SELECT path FROM file WHERE id=?)",
-		"DELETE FROM ft WHERE rowid IN (SELECT id FROM def WHERE file=?)", "DELETE FROM def WHERE file=?",
-		"DELETE FROM ref WHERE file=?", "DELETE FROM occ WHERE file=?", "DELETE FROM file WHERE id=?",
-	} {
-		if _, err := w.tx.Exec(q, id); err != nil {
+	if _, err := w.tx.Exec("UPDATE sym SET stale=1 WHERE path=(SELECT path FROM file WHERE id=?)", id); err != nil {
+		return err
+	}
+	defs, err := ids(w.tx, "SELECT id FROM def WHERE file=?", id)
+	if err != nil {
+		return err
+	}
+	for _, d := range defs {
+		if _, err := w.words.del.Exec(d); err != nil {
 			return err
 		}
 	}
-	return nil
+	_, err = w.tx.Exec("DELETE FROM def WHERE file=?1; DELETE FROM occ WHERE file=?1; DELETE FROM file WHERE id=?1", id)
+	return err
 }
 
 func (w *writer) add(p *parsed) error {
-	// A second process can have indexed the same change while we waited for the lock.
+	msg := ""
+	if p.err != nil {
+		msg = p.err.Error()
+	}
 	var old int64
+	if w.keep && w.same.QueryRow(p.path, p.hash, msg).Scan(&old) == nil {
+		w.words.put(wordRows{old, p.text})
+		return nil
+	}
+	// A second process can have indexed the same change while we waited for the lock.
 	if w.idByPath.QueryRow(p.path).Scan(&old) == nil {
 		if err := w.remove(old); err != nil {
 			return err
 		}
 	}
-	msg := ""
-	if p.err != nil {
-		msg = p.err.Error()
-	}
-	r, err := w.file.Exec(p.path, p.lang, p.size, p.mtime, p.hash, msg)
+	r, err := w.file.Exec(p.path, p.lang, p.size, p.mtime, p.hash, w.next, len(p.uses), msg)
 	if err != nil {
 		return err
 	}
 	file, _ := r.LastInsertId()
-	ids := make([]int64, len(p.defs))
-	for i, d := range p.defs {
-		r, err := w.def.Exec(file, d.Name, d.Parent, d.Kind, d.Doc, d.Line, d.End, d.Sig)
-		if err != nil {
+	w.words.put(wordRows{w.next, p.text})
+	for _, d := range p.defs {
+		if _, err := w.def.Exec(w.next, file, d.Name, d.Parent, d.Kind, d.Doc, d.Line, d.End, d.Sig); err != nil {
 			return err
 		}
-		ids[i], _ = r.LastInsertId()
-		if p.text[i][0] == "" {
-			continue
-		}
-		if _, err := w.ft.Exec(ids[i], p.text[i][0], p.text[i][1], p.text[i][2]); err != nil {
-			return err
-		}
+		w.next++
 	}
-	for i, f := range p.refs {
-		name, err := w.intern(f.Name)
-		if err != nil {
-			return err
-		}
-		var def int64
-		if f.Def >= 0 {
-			def = ids[f.Def]
-		}
-		if _, err := w.ref.Exec(name, file, def, f.Call, p.lines[i]); err != nil {
-			return err
-		}
+	for i := range p.uses {
+		p.uses[i].file = file
 	}
+	w.uses.add(p.uses)
 	return nil
-}
-
-func (w *writer) intern(s string) (int64, error) {
-	if id, ok := w.names[s]; ok {
-		return id, nil
-	}
-	if _, err := w.name.Exec(s); err != nil {
-		return 0, err
-	}
-	var id int64
-	if err := w.nameID.QueryRow(s).Scan(&id); err != nil {
-		return 0, err
-	}
-	w.names[s] = id
-	return id, nil
 }
 
 // blockText is the comment above the definition plus the first part of its text.
@@ -739,12 +759,43 @@ func firstText(src []byte) string {
 
 func isBinary(b []byte) bool { return bytes.IndexByte(b[:min(len(b), binaryPart)], 0) >= 0 }
 
-var wordRE = regexp.MustCompile(`\p{Lu}+[\p{Ll}\d]*|[\p{Ll}\d]+|\p{Lo}+`)
+// wordsOf gives the parts of s: capitals with the small letters and digits after them, small letters and digits, or other letters.
+func wordsOf(s string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		from, last := 0, byte(0)
+		for i, r := range s {
+			c := byte(0)
+			switch {
+			case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+				c = 'l'
+			case r >= 'A' && r <= 'Z':
+				c = 'U'
+			case r < utf8.RuneSelf:
+			case unicode.IsLower(r):
+				c = 'l'
+			case unicode.IsUpper(r):
+				c = 'U'
+			case unicode.Is(unicode.Lo, r):
+				c = 'o'
+			}
+			if c != last && (last != 'U' || c != 'l') {
+				if last != 0 && !yield(s[from:i]) {
+					return
+				}
+				from = i
+			}
+			last = c
+		}
+		if last != 0 {
+			yield(s[from:])
+		}
+	}
+}
 
 // split breaks identifiers into words: parseHTTPRequest -> parse http request.
 func split(s string) string {
 	var b strings.Builder
-	for _, w := range wordRE.FindAllString(s, -1) {
+	for w := range wordsOf(s) {
 		// "HTTPRequest" matches as one word; the last capital starts the next word.
 		if i := strings.IndexFunc(w, func(r rune) bool { return r >= 'a' && r <= 'z' }); i > 1 {
 			b.WriteString(strings.ToLower(w[:i-1]) + " ")
@@ -780,7 +831,7 @@ func (x *Index) sizes() (size, text int64) {
 // Status is a summary of the index.
 func (x *Index) Status(ctx context.Context) (string, error) {
 	var files, defs, refs, syms, exact, live, bad int
-	err := x.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM file),(SELECT count(*) FROM def WHERE kind<>'file'),(SELECT count(*) FROM ref),
+	err := x.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM file),(SELECT count(*) FROM def WHERE kind<>'file'),(SELECT coalesce(sum(uses),0) FROM file),
 		(SELECT count(*) FROM sym),(SELECT count(*) FROM file WHERE scip=1),(SELECT count(*) FROM file WHERE zok=0),(SELECT count(*) FROM file WHERE err<>'')`).
 		Scan(&files, &defs, &refs, &syms, &exact, &live, &bad)
 	if err != nil {

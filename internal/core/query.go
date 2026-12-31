@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -26,7 +28,7 @@ calls NAME        what NAME calls, and who calls NAME`
 // Labels explains how much to trust an answer.
 const Labels = `Labels: [exact] = compiler data (SCIP). [syntax] = same name in the syntax tree, can be a different symbol. [text] = text match only.`
 
-const defCols = "d.id, d.name, d.parent, d.kind, d.sig, f.path, d.doc, d.line, d.end FROM def d JOIN file f ON f.id=d.file "
+const defCols = "d.id, d.name, d.parent, d.kind, d.sig, f.path, f.lang, d.doc, d.line, d.end FROM def d JOIN file f ON f.id=d.file "
 
 func (x *Index) defs(ctx context.Context, where string, a ...any) ([]Def, error) {
 	return queryDefs(ctx, x.db, where, a...)
@@ -41,7 +43,7 @@ func queryDefs(ctx context.Context, q querier, where string, a ...any) ([]Def, e
 	var out []Def
 	for rows.Next() {
 		var d Def
-		if err := rows.Scan(&d.ID, &d.Name, &d.Parent, &d.Kind, &d.Sig, &d.File, &d.Doc, &d.Line, &d.End); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.Parent, &d.Kind, &d.Sig, &d.File, &d.lang, &d.Doc, &d.Line, &d.End); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -246,8 +248,31 @@ func (x *Index) Find(ctx context.Context, q string, n int) ([]Def, error) {
 	if slices.Contains(terms, `"test"`) || slices.Contains(terms, `"tests"`) {
 		weight = 1
 	}
-	return x.defs(ctx, `JOIN (SELECT rowid, bm25(ft,5,2,1) AS s FROM ft WHERE ft MATCH ? ORDER BY s LIMIT ?) r ON r.rowid=d.id
-		ORDER BY r.s * CASE WHEN f.path LIKE '%test%' THEN ? ELSE 1 END LIMIT ?`, strings.Join(terms, " OR "), n*5+20, weight, n)
+	db, _, _ := x.words(ctx)
+	for i := 0; db == nil && i < 20; i++ { // another process can be between its two commits
+		if fs, err := x.files(ctx, "LIMIT 1"); err != nil || len(fs) == 0 {
+			return nil, err
+		}
+		time.Sleep(50 * time.Millisecond)
+		db, _, _ = x.words(ctx)
+	}
+	if db == nil {
+		return nil, errors.New("the words of `find` are missing; run `shrews index`")
+	}
+	defer db.Close()
+	best := [][2]float64{} // id and score
+	if err := each(ctx, db, func(rows *sql.Rows) error {
+		best = append(best, [2]float64{})
+		return rows.Scan(&best[len(best)-1][0], &best[len(best)-1][1])
+	}, "SELECT rowid, bm25(ft,5,2,1) AS s FROM ft WHERE ft MATCH ? ORDER BY s LIMIT ?", strings.Join(terms, " OR "), n*5+20); err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(best)
+	if err != nil {
+		return nil, err
+	}
+	return x.defs(ctx, `JOIN json_each(?) r ON d.id=r.value->>0
+		ORDER BY r.value->>1 * CASE WHEN f.path LIKE '%test%' THEN ? ELSE 1 END, r.key LIMIT ?`, string(b), weight, n)
 }
 
 func (x *Index) lines(file string) []string {
@@ -410,16 +435,8 @@ func (x *Index) Uses(ctx context.Context, name string) (uses []Use, targets []De
 	for _, d := range targets {
 		wanted[d.ID] = true
 	}
-	all, err := x.defs(ctx, "WHERE d.name=?", base)
-	if err != nil {
-		return nil, nil, err
-	}
-	same := map[string][]*Def{}
-	for i := range all {
-		same[base] = append(same[base], &all[i])
-	}
-	symDef, lost, err := symbols(ctx, x.db, same, "WHERE name=?", base)
-	if err != nil {
+	g := newWeb() // without files, because symbols compares only their numbers
+	if err := firstErr(g.readDefs(ctx, x.db, "AND name=?", base), g.symbols(ctx, x.db, "WHERE s.name=?", base)); err != nil {
 		return nil, nil, err
 	}
 	exactAt := map[string]bool{}
@@ -436,9 +453,9 @@ func (x *Index) Uses(ctx context.Context, name string) (uses []Use, targets []De
 		if err := rows.Scan(&sym, &file, &u.File, &u.Line, &u.Def, &in, &parent); err != nil {
 			return nil, nil, err
 		}
-		if lost[sym] {
+		if g.lost[sym] {
 			fallback[file] = true
-		} else if d := symDef[sym]; len(targets) == 0 || d != nil && wanted[d.ID] {
+		} else if d := g.symDef[sym]; len(targets) == 0 || d != nil && wanted[g.ids[d.at]] {
 			u.In = (&Def{Name: in, Parent: parent}).full()
 			uses = append(uses, u)
 			exactAt[u.File+":"+strconv.Itoa(u.Line)] = true
@@ -448,9 +465,21 @@ func (x *Index) Uses(ctx context.Context, name string) (uses []Use, targets []De
 		return nil, nil, err
 	}
 	// SCIP does not know each name, for example a local name. Then the syntax tree answers for all files.
-	noSCIP := len(uses) == 0 && len(symDef) == 0
-	rows, err = x.db.QueryContext(ctx, `SELECT f.id, f.scip, f.path, r.lines, r.call, r.def, coalesce(d.name,''), coalesce(d.parent,'') FROM name n
-		JOIN ref r ON r.name=n.id JOIN file f ON f.id=r.file LEFT JOIN def d ON d.id=r.def WHERE n.text=?`, base)
+	noSCIP := len(uses) == 0 && len(g.symDef) == 0
+	list := [][3]int64{} // file, place of the definition, place in us
+	var us []use
+	if err := x.uses(ctx, x.db, base, func(u use) {
+		list = append(list, [3]int64{u.file, int64(u.def), int64(len(us))})
+		us = append(us, u)
+	}); err != nil {
+		return nil, nil, err
+	}
+	b, err := json.Marshal(list)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err = x.db.QueryContext(ctx, `SELECT f.id, f.scip, f.path, r.value->>2, coalesce(d.id,0), coalesce(d.name,''), coalesce(d.parent,'') FROM json_each(?) r
+		JOIN file f ON f.id=r.value->>0 LEFT JOIN def d ON r.value->>1>0 AND d.id=f.def+r.value->>1-1`, string(b))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -459,17 +488,17 @@ func (x *Index) Uses(ctx context.Context, name string) (uses []Use, targets []De
 		var u Use
 		var file int64
 		var exact bool
-		var lines, parent, in string
-		if err := rows.Scan(&file, &exact, &u.File, &lines, &u.Call, &u.Def, &in, &parent); err != nil {
+		var i int
+		var parent, in string
+		if err := rows.Scan(&file, &exact, &u.File, &i, &u.Def, &in, &parent); err != nil {
 			return nil, nil, err
 		}
 		if exact && !fallback[file] && !noSCIP {
 			continue
 		}
-		u.In = (&Def{Name: in, Parent: parent}).full()
-		for l := range strings.SplitSeq(lines, ",") {
-			u.Line, _ = strconv.Atoi(l)
-			if !exactAt[u.File+":"+l] {
+		u.In, u.Call = (&Def{Name: in, Parent: parent}).full(), us[i].call
+		for _, u.Line = range us[i].lines() {
+			if len(exactAt) == 0 || !exactAt[u.File+":"+strconv.Itoa(u.Line)] {
 				uses = append(uses, u)
 			}
 		}
@@ -575,7 +604,7 @@ func (x *Index) calls(ctx context.Context, w *meter, name string, n int) error {
 			fmt.Fprintf(w, "%d more definitions; use Type.%s or file:%s\n", len(ds)-i, d.Name, d.Name)
 			break
 		}
-		g, err := x.load(ctx, &d)
+		g, err := x.near(ctx, []Def{d}, nil)
 		if err != nil {
 			return err
 		}
@@ -588,12 +617,29 @@ func (x *Index) calls(ctx context.Context, w *meter, name string, n int) error {
 			hint   string
 		}{{"calls", g.out[d.ID], true, g.unsure[d.ID], ""}, {"called by", g.in[d.ID], false, g.maybe[d.Name], "; see refs " + d.Name}} {
 			fmt.Fprintf(w, "%s %d\n", s.title, len(s.es))
-			for _, e := range s.es[:min(n, len(s.es))] {
-				id := e.from
+			shown := s.es[:min(n, len(s.es))]
+			other := func(e edge) int64 {
 				if s.to {
-					id = e.to
+					return e.to
 				}
-				o := g.defs[id]
+				return e.from
+			}
+			list, by := []int64{}, map[int64]*Def{}
+			for _, e := range shown {
+				list = append(list, other(e))
+			}
+			ds, err := x.defs(ctx, "WHERE d.id"+inList, jsonList(list))
+			if err != nil {
+				return err
+			}
+			for i := range ds {
+				by[ds[i].ID] = &ds[i]
+			}
+			for _, e := range shown {
+				o := by[other(e)]
+				if o == nil {
+					continue // it changed a moment ago
+				}
 				fmt.Fprintf(w, "  %s:%d %s [%s]\n", o.File, o.Line, o.full(), e.label())
 			}
 			more(w, n, len(s.es))

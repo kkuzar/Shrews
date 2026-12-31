@@ -154,7 +154,7 @@ func TestCountReachesTotal(t *testing.T) {
 			counts[a[0].(string)] = p.done.Load()
 		}
 	}
-	failed, err := x.apply(ctx, p, nil, l.files, nil)
+	failed, err := x.apply(ctx, p, nil, change{todo: l.files})
 	if err != nil || failed != 1 {
 		t.Errorf("%d failed, want 1; %v", failed, err)
 	}

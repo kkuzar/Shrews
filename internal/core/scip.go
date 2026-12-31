@@ -122,7 +122,6 @@ func (x *Index) ImportSCIP(ctx context.Context, paths ...string) (err error) {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	x.g = nil
 	x.Log("SCIP: %d files, %d symbols, %d stale or unknown files skipped", len(im.done), len(im.syms), im.skipped)
 	return nil
 }
@@ -170,11 +169,12 @@ func (im *importer) document(ctx context.Context, x *Index, path string, d *scip
 		im.skipped++
 		return nil
 	}
-	if src, err := os.ReadFile(x.path(path)); err != nil || hash(src) != sum || !fits(src, d) {
+	src, err := os.ReadFile(x.path(path))
+	if err != nil || hash(src) != sum || !fits(src, d) {
 		im.skipped++
 		return nil
 	}
-	end := 0
+	end, more := 0, false
 	for _, o := range d.Occurrences {
 		if r, ok := o.SourceRange(); ok && r.IsSingleLine() {
 			end = max(end, int(r.Start.Line)+1)
@@ -185,10 +185,14 @@ func (im *importer) document(ctx context.Context, x *Index, path string, d *scip
 		return nil
 	}
 	// New code at the end moves no name. The syntax tree shows it: there, names of the repository are used after the last name of d.
-	var more bool
-	if err := im.tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ref r JOIN name n ON n.id=r.name, json_each('['||r.lines||']') l
-		WHERE r.file=? AND l.value>? AND EXISTS(SELECT 1 FROM def WHERE name=n.text))`, file, end).Scan(&more); err != nil {
-		return err
+	known := func(name string) (ok bool) {
+		_ = im.tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM def WHERE name=?)", name).Scan(&ok)
+		return ok
+	}
+	rest := bytes.SplitAfterN(src, []byte("\n"), end+1) // to parse is slow, and most files have no such word there
+	if words := strings.FieldsFunc(string(rest[len(rest)-1]), func(r rune) bool { return r < utf8.RuneSelf && !isWord(byte(r)) && r != '$' }); len(rest) > end && slices.ContainsFunc(words, known) {
+		_, refs, _ := parse(langOf(path, src), src)
+		more = slices.ContainsFunc(refs, func(r Ref) bool { return slices.Max(r.Lines) > end && known(r.Name) })
 	}
 	if more {
 		im.skipped++
