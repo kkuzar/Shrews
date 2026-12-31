@@ -32,6 +32,7 @@ func TestTextOrder(t *testing.T) {
 	}
 	update(t, x, false)
 	got := ask(t, x, "s", "RankMe")
+	has(t, ask(t, x, "s", "RankMe", "-n", "1"), "z.go", "definitions 1, code 1, tests 1, generated 1, docs 1")
 	tail := got
 	for _, path := range []string{"z.go", "c.go", "b_test.go", "a.pb.go", "readme.md"} {
 		var ok bool

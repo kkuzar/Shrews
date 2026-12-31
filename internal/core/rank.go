@@ -1,9 +1,6 @@
 package core
 
-import (
-	"regexp"
-	"slices"
-)
+import "regexp"
 
 var (
 	docPath       = regexp.MustCompile(`(?i)\.(md|mdx|rst|txt|adoc|html?)$`)
@@ -12,32 +9,31 @@ var (
 	declaration   = regexp.MustCompile(`^(?:(?:pub(?:\(crate\))?|async|public|private|static|export|default|unsafe) )*(?:func|fn|def|type|struct|class|interface|enum|trait|function|const|mod)\b`)
 )
 
-// Keep each file together and preserve Zoekt's order within each group.
-// Path and line hints also work for files without a syntax index.
-func rankText(hits []Hit) {
+// Preserve Zoekt order within each group. Hints work without a syntax index.
+func rankText(hits []Hit) (counts [5]int) {
 	var groups [5][]Hit
-	for rest := hits; len(rest) > 0; {
-		path := rest[0].Path
-		n := 1
-		for n < len(rest) && rest[n].Path == path {
-			n++
+	path, rank := "", 1
+	for _, h := range hits {
+		if h.Path != path {
+			path, rank = h.Path, 1
+			switch {
+			case docPath.MatchString(path):
+				rank = 4
+			case generatedPath.MatchString(path):
+				rank = 3
+			case testPath.MatchString(path):
+				rank = 2
+			}
 		}
-		file := rest[:n]
-		rank := 1
-		switch {
-		case docPath.MatchString(path):
-			rank = 4
-		case generatedPath.MatchString(path):
-			rank = 3
-		case testPath.MatchString(path):
-			rank = 2
-		case slices.ContainsFunc(file, func(h Hit) bool { return declaration.MatchString(h.Text) }):
-			rank = 0
+		i := rank
+		if i == 1 && declaration.MatchString(h.Text) {
+			i = 0
 		}
-		groups[rank] = append(groups[rank], file...)
-		rest = rest[n:]
+		groups[i] = append(groups[i], h)
 	}
-	for _, group := range groups {
-		hits = hits[copy(hits, group):]
+	for i, group := range groups {
+		counts[i] = copy(hits, group)
+		hits = hits[counts[i]:]
 	}
+	return counts
 }

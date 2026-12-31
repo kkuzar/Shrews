@@ -35,6 +35,7 @@ var version = "" // the release build sets it
 const help = `shrews: small, exact answers about code, for AI agents and people
 
 Usage: shrews [-C DIR] [COMMAND]
+Exit codes: 0 success, 1 no match, 2 error.
 
 Without a command, on a terminal: make or update the index, and tell what to do next.
 
@@ -105,6 +106,8 @@ description: Search and read code with the shrews command. Use it before grep, f
 
 `
 
+var errNoMatch = errors.New("no match")
+
 func main() {
 	slog.SetDefault(slog.New(slog.DiscardHandler)) // Zoekt reports each shard
 	// A reader such as head can close the progress pipe during an index build.
@@ -115,9 +118,12 @@ func main() {
 	defer stop()
 	context.AfterFunc(ctx, stop) // a second Ctrl+C does not wait for the end of the work
 	if err := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, "shrews:", err)
 		stop()
-		os.Exit(1)
+		if errors.Is(err, errNoMatch) {
+			os.Exit(1)
+		}
+		fmt.Fprintln(os.Stderr, "shrews:", err)
+		os.Exit(2)
 	}
 }
 
@@ -269,7 +275,10 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 	case "graph":
 		return graph(ctx, x, args, out)
 	}
-	err = x.Run(ctx, out, append([]string{cmd}, args...))
+	found, err := x.RunStatus(ctx, out, append([]string{cmd}, args...))
+	if err == nil && !found {
+		return errNoMatch
+	}
 	if err == nil && (cmd == "refs" || cmd == "calls") && isTerminal(out) {
 		if ds, _ := x.Lookup(ctx, args[0]); len(ds) > 0 {
 			fmt.Fprintln(log, "See the graph: shrews graph", args[0])

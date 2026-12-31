@@ -67,6 +67,8 @@ shrews merge                  # what a merge of the base branch breaks
 
 `shrews s 'struct Alpha|trait Beta'` keeps spaces in the regex. If nothing matches, Shrews tries the terms separately in the same file. An invalid regex such as `fn new(` becomes literal text. Shrews reports either fallback. Use double quotes inside the query for an exact phrase.
 
+CLI exit codes are `0` for success, `1` for no match and `2` for an error. For several names, one match is enough for success. For example, `shrews show Parser || rg Parser` also runs the fallback on a miss.
+
 ### The screen: `shrews tui`
 
 [See each page as a recording.](https://kkuzar.github.io/Shrews/docs.html#tutorials)

@@ -40,15 +40,18 @@ mod inline {
 
 func TestRefreshRustModules(t *testing.T) {
 	x := setup(t)
-	write(t, x.Root, "lib.rs", "pub mod render;\n")
+	write(t, x.Root, "lib.rs", "pub(crate) mod render;\n")
+	write(t, x.Root, "render/mod.rs", "pub mod view;\n")
+	write(t, x.Root, "render/view.rs", "pub fn draw() {}\n")
 	update(t, x, true)
 	if _, err := x.db.Exec("DELETE FROM meta WHERE k='rustModules'; UPDATE def SET name='lib.rs', kind='file' WHERE name='render'"); err != nil {
 		t.Fatal(err)
 	}
-	if st := update(t, x, false); st.Updated != 1 {
-		t.Fatalf("expected only lib.rs to be refreshed: %+v", st)
+	if st := update(t, x, false); st.Updated != 3 {
+		t.Fatalf("expected only Rust sources to be refreshed: %+v", st)
 	}
-	has(t, ask(t, x, "show", "render"), "pub mod render;")
+	has(t, ask(t, x, "show", "render"), "pub(crate) mod render;", "render/mod.rs")
+	has(t, ask(t, x, "show", "view"), "render/view.rs")
 	if st := update(t, x, false); st.Updated != 0 {
 		t.Fatalf("repeated refresh: %+v", st)
 	}
