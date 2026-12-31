@@ -87,6 +87,9 @@ type Index struct {
 	db      *sql.DB
 	mu      sync.Mutex
 	folders map[string]int // see lister
+	only    []string       // these files are the full index, see side
+	here    *Index         // for the index of another branch: the main one, and the files that are different there
+	hidden  map[string]bool
 }
 
 // FindRoot goes up from dir to the closest folder with an index or a Git repository.

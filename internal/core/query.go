@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"regexp/syntax"
 	"slices"
@@ -23,7 +25,9 @@ const Usage = `s QUERY           text or regex search. Filters: file:PATH -file:
 find WORDS        find functions, types and documents by meaning words (BM25)
 show NAME|FILE    source of a definition (Name, Type.Name, file.go:Name, file.go:42); a file path gives its outline
 refs NAME         who uses NAME, grouped by file, with the function that holds each use
-calls NAME        what NAME calls, and who calls NAME`
+calls NAME        what NAME calls, and who calls NAME
+show NAME -in BRANCH   the same question on another branch; also for s, find and refs
+merge [BRANCH]    what a merge of BRANCH (default: the base branch) breaks: conflicts, changes on both sides, changed functions in use`
 
 // Labels explains how much to trust an answer.
 const Labels = `Labels: [exact] = compiler data (SCIP). [syntax] = same name in the syntax tree, can be a different symbol. [text] = text match only.`
@@ -69,6 +73,10 @@ func lineRange(a, b int) string {
 
 // Lookup finds definitions by Name, Parent.Name, path:Name or path:line.
 func (x *Index) Lookup(ctx context.Context, s string) ([]Def, error) {
+	return both(x, func(x *Index) ([]Def, error) { return x.lookup(ctx, s) }, defFile)
+}
+
+func (x *Index) lookup(ctx context.Context, s string) ([]Def, error) {
 	file, name, hasFile := cutLast(strings.ReplaceAll(s, "::", "."), ":")
 	if !hasFile {
 		file, name = "", file
@@ -120,6 +128,7 @@ func (x *Index) run(ctx context.Context, w *meter, args []string) error {
 	fl := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
 	n := fl.Int("n", 0, "maximum number of results")
+	in := fl.String("in", "", "a different branch")
 	var pos []string
 	for rest := args[1:]; ; { // flags can stand before or after the words
 		if err := fl.Parse(rest); err != nil {
@@ -134,8 +143,22 @@ func (x *Index) run(ctx context.Context, w *meter, args []string) error {
 		}
 		pos, rest = append(pos, fl.Arg(0)), fl.Args()[1:]
 	}
+	if args[0] == "merge" && len(pos) < 2 && *in == "" {
+		return x.merge(ctx, w, strings.Join(pos, ""), cmp.Or(max(*n, 0), 20))
+	}
 	if len(pos) == 0 {
 		return fmt.Errorf("%s needs an argument. Use:\n%s", args[0], Usage)
+	}
+	if *in != "" {
+		if args[0] == "calls" {
+			return errors.New("`calls` has no option -in; use refs NAME -in BRANCH")
+		}
+		s, err := x.side(ctx, *in, math.MaxInt)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		x = s
 	}
 	limit := func(d int) int {
 		if *n > 0 {
@@ -234,6 +257,33 @@ func (x *Index) find(ctx context.Context, w *meter, q string, n int) error {
 
 // Find ranks definitions with BM25 over the split words of names, paths, comments and code.
 func (x *Index) Find(ctx context.Context, q string, n int) ([]Def, error) {
+	own := 0
+	ds, err := both(x, func(i *Index) ([]Def, error) {
+		if x.here == nil {
+			return i.findIn(ctx, q, n)
+		}
+		ds, err := i.findIn(ctx, q, n*3) // the caller removes some
+		if i != x.here {
+			own = len(ds)
+		}
+		return ds, err
+	}, defFile)
+	if x.here == nil || err != nil {
+		return ds, err
+	}
+	var out []Def // the scores of two indexes do not compare, so take one of each in turn
+	for i := range max(own, len(ds)-own) {
+		if i < own {
+			out = append(out, ds[i])
+		}
+		if own+i < len(ds) {
+			out = append(out, ds[own+i])
+		}
+	}
+	return out[:min(n, len(out))], nil
+}
+
+func (x *Index) findIn(ctx context.Context, q string, n int) ([]Def, error) {
 	var terms []string
 	for _, t := range strings.Fields(split(q)) {
 		if !slices.Contains(stopWords, t) {
@@ -276,6 +326,9 @@ func (x *Index) Find(ctx context.Context, q string, n int) ([]Def, error) {
 }
 
 func (x *Index) lines(file string) []string {
+	if x.here != nil && !x.hidden[file] {
+		x = x.here
+	}
 	b, err := os.ReadFile(x.path(file))
 	if err != nil {
 		return nil
@@ -304,14 +357,22 @@ func otherCase(name string) string {
 	return name[:i] + string(c) + name[i+n:]
 }
 
+func (x *Index) inFile(ctx context.Context, file string) ([]Def, error) {
+	return both(x, func(x *Index) ([]Def, error) {
+		return x.defs(ctx, "WHERE f.path=? ORDER BY d.line, d.end DESC", file)
+	}, defFile)
+}
+
 // showFile answers for the last part of a path. It returns false if no file has it.
 func (x *Index) showFile(ctx context.Context, w *meter, name string) (bool, error) {
-	fs, err := x.files(ctx, "WHERE substr(path, -length(?1)) = ?1 ORDER BY path LIMIT 11", "/"+strings.TrimPrefix(name, "/"))
+	fs, err := both(x, func(x *Index) ([]fileInfo, error) {
+		return x.files(ctx, "WHERE substr(path, -length(?1)) = ?1 ORDER BY path LIMIT 11", "/"+strings.TrimPrefix(name, "/"))
+	}, func(f fileInfo) string { return f.path })
 	if err != nil || len(fs) == 0 {
 		return false, err
 	}
 	if len(fs) == 1 {
-		ds, err := x.defs(ctx, "WHERE f.path=? ORDER BY d.line, d.end DESC", fs[0].path)
+		ds, err := x.inFile(ctx, fs[0].path)
 		if err != nil || len(ds) == 0 {
 			return false, err
 		}
@@ -329,7 +390,7 @@ func (x *Index) showFile(ctx context.Context, w *meter, name string) (bool, erro
 }
 
 func (x *Index) show(ctx context.Context, w *meter, name string, n int) error {
-	if ds, err := x.defs(ctx, "WHERE f.path=? ORDER BY d.line, d.end DESC", strings.TrimPrefix(name, "./")); err != nil {
+	if ds, err := x.inFile(ctx, strings.TrimPrefix(name, "./")); err != nil {
 		return err
 	} else if len(ds) > 0 {
 		return outline(w, ds)
@@ -422,6 +483,24 @@ type Use struct {
 
 // Uses finds the uses of a name: exact ones in files with SCIP data, name matches in the others.
 func (x *Index) Uses(ctx context.Context, name string) (uses []Use, targets []Def, err error) {
+	if x.here == nil {
+		return x.usesOf(ctx, name)
+	}
+	if targets, err = x.Lookup(ctx, name); err != nil {
+		return nil, nil, err
+	}
+	if _, last, ok := cutLast(name, ":"); ok && len(targets) > 0 && strings.Trim(last, "0123456789") == "" {
+		name = targets[0].full() // a line means a different thing in each index
+	}
+	uses, err = both(x, func(x *Index) ([]Use, error) {
+		us, _, err := x.usesOf(ctx, name)
+		return us, err
+	}, func(u Use) string { return u.File })
+	slices.SortStableFunc(uses, func(a, b Use) int { return strings.Compare(a.File, b.File) })
+	return uses, targets, err
+}
+
+func (x *Index) usesOf(ctx context.Context, name string) (uses []Use, targets []Def, err error) {
 	if targets, err = x.Lookup(ctx, name); err != nil {
 		return nil, nil, err
 	}
@@ -554,15 +633,16 @@ func (x *Index) refs(ctx context.Context, w *meter, name string, n int) error {
 	}
 	fmt.Fprintf(w, "%d uses in %d files %s\n", len(uses), len(files), label)
 	if exact < len(uses) {
-		base, same := name[strings.LastIndexAny(name, ".:")+1:], 0
+		base := name[strings.LastIndexAny(name, ".:")+1:]
 		if len(targets) > 0 {
 			base = targets[0].Name
 		}
-		if err := x.db.QueryRowContext(ctx, "SELECT count(*) FROM def WHERE name=? AND kind<>'file'", base).Scan(&same); err != nil {
+		same, err := both(x, func(x *Index) ([]Def, error) { return x.defs(ctx, "WHERE d.name=? AND d.kind<>'file'", base) }, defFile)
+		if err != nil {
 			return err
 		}
-		if same > 1 {
-			fmt.Fprintf(w, "! %d definitions have the name %s; the type is not checked. Exact: shrews scip\n", same, base)
+		if len(same) > 1 {
+			fmt.Fprintf(w, "! %d definitions have the name %s; the type is not checked. Exact: shrews scip\n", len(same), base)
 		}
 	}
 	last, in := "", ""

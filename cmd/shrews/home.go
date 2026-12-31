@@ -95,9 +95,13 @@ func (h home) load() tea.Msg {
 	if err != nil {
 		return loaded{err: err}
 	}
+	branches := h.x.Branches(h.ctx)
 	status, err := h.x.Status(h.ctx)
 	if err != nil {
 		return loaded{err: err}
+	}
+	for _, b := range branches {
+		status += fmt.Sprintf("branch %s: %d files differ\n", b.Name, b.Files)
 	}
 	if h.fresh {
 		if err := h.x.Remap(h.ctx); err != nil {

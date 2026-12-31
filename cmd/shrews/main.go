@@ -41,7 +41,8 @@ Questions (the first one makes the index; changed files are always read again)
 %s
 
 Index
-index             make or update the index in .shrews/. It skips what .gitignore ignores, and node_modules/.
+index             make or update the index in .shrews/, also for the main and the base branch: only files that differ.
+                  It skips what .gitignore ignores, and node_modules/.
                   -only PATH      index only this folder or pattern (repeat it for more)
                   -exclude PATH   leave this folder or pattern out (repeat it for more)
                   -add PATH       also index this folder or file when Git ignores it: -add node_modules/react
@@ -125,7 +126,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 			return installAgents(out, text)
 		}
 		return errors.New("`shrews agents` has the option -install only")
-	case "", "tui", "s", "search", "find", "show", "refs", "calls", "index", "scip", "status", "graph", "mcp", "report", "clean", "--clean":
+	case "", "tui", "s", "search", "find", "show", "refs", "calls", "merge", "index", "scip", "status", "graph", "mcp", "report", "clean", "--clean":
 	default:
 		return fmt.Errorf("unknown command %q; see `shrews help`", cmd)
 	}
@@ -215,6 +216,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 	}
 	switch cmd {
 	case "", "index":
+		for _, b := range x.Branches(ctx) {
+			x.Log("branch %s: %d files differ, indexed for merge and -in", b.Name, b.Files)
+		}
 		if isTerminal(out) {
 			fmt.Fprint(out, result(st, time.Since(t), x.Note(ctx), x.Exact(ctx)))
 			return emptyScope(ctx, x, st, out)

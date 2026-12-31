@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path"
@@ -123,6 +124,9 @@ func (x *Index) Scope(ctx context.Context) (conf, flags Scope, err error) {
 
 // Note reminds the reader that the index does not hold all files.
 func (x *Index) Note(ctx context.Context) string {
+	if x.here != nil {
+		return x.here.Note(ctx)
+	}
 	conf, flags, err := x.Scope(ctx)
 	s := strings.TrimSpace(conf.String() + " " + flags.String())
 	if err != nil || s == "" {
@@ -302,6 +306,11 @@ func (x *Index) newLister(ctx context.Context) (*lister, error) {
 
 // list returns the files to index: all files that Git does not ignore, limited by the scope.
 func (x *Index) list(ctx context.Context) (*lister, error) {
+	if x.only != nil {
+		l := &lister{x: x, files: map[string]fileInfo{}, max: math.MaxInt64}
+		x.stat(x.only, func(i int, st stat) { l.add(ctx, x.only[i], st) })
+		return l, ctx.Err()
+	}
 	l, err := x.newLister(ctx)
 	if err != nil {
 		return nil, err

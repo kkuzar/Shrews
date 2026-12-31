@@ -266,6 +266,15 @@ func restOfLine(q query.Q) query.Q {
 // Text runs a Zoekt query on the shards and, for changed files, on a small index in memory.
 // partial = true: textLimit stopped it.
 func (x *Index) Text(ctx context.Context, q string) (hits []Hit, partial bool, err error) {
+	hits, err = both(x, func(x *Index) ([]Hit, error) {
+		hs, p, err := x.text(ctx, q)
+		partial = partial || p
+		return hs, err
+	}, func(h Hit) string { return h.Path })
+	return hits, partial, err
+}
+
+func (x *Index) text(ctx context.Context, q string) (hits []Hit, partial bool, err error) {
 	pq, err := query.Parse(q)
 	if err != nil {
 		return nil, false, fmt.Errorf("bad search query: %w", err)

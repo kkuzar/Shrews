@@ -58,6 +58,34 @@ func TestCommands(t *testing.T) {
 	}
 }
 
+func TestMergeCommand(t *testing.T) {
+	dir := repo(t)
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", args, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("add", "a.go")
+	git("commit", "-qm", "x")
+	git("checkout", "-qb", "work")
+	git("rm", "-q", "a.go")
+	for _, c := range []struct{ args, out, log string }{
+		{"index", "0 files", "branch main: 1 files differ"},
+		{"show Alpha -in main", "func Alpha() { Beta() }", ""},
+		{"merge", "merge main into the current branch: 0 commits", ""},
+	} {
+		var out, log bytes.Buffer
+		if err := run(context.Background(), append([]string{"-C", dir}, strings.Fields(c.args)...), nil, &out, &log); err != nil {
+			t.Errorf("%s: %v", c.args, err)
+		}
+		if !strings.Contains(out.String(), c.out) || !strings.Contains(log.String(), c.log) {
+			t.Errorf("%s: %s\n%s", c.args, &out, &log)
+		}
+	}
+}
+
 func TestGraphServer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	r, w := io.Pipe()
