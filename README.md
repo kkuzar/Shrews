@@ -286,6 +286,13 @@ The first command after the update to v0.4.6 makes the index again. Your setting
 
 After that, a question takes about 0.1 s for FFmpeg and 0.6 s for Linux. For Unreal Engine on the USB disk it takes 27 to 39 s, because Shrews first looks for changed files.
 
+## How we test it
+
+- **Proofs.** [Lean](https://lean-lang.org) proves four properties of a model of the index, for all inputs: packed uses come back unchanged, a search reads the right block, a stop at any moment never joins words with a different state of the index, and an answer with `-in` is the answer of a checkout. The proofs are in [proofs/Shrews.lean](proofs/Shrews.lean). A test compares the bytes of the model with those of the Go code.
+- **Random cases.** The tests make random edits, commits and branches, and compare each answer with that of a new index.
+
+A proof is about the model, not about each line of Go, SQLite, Zoekt or tree-sitter. `make proofs` runs them; it needs Lean. CI does this for each change.
+
 ## Limits
 
 - `[syntax]` uses are name matches. For common names, install a SCIP indexer.

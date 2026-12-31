@@ -435,12 +435,14 @@ max-size 5MB</pre>
 <ul lang="en">
 <li><b>Words, not ideas.</b> <code>find</code> compares words. When your words are not in the code, an embeddings tool such as semble finds more. The table above shows it.</li>
 <li><b>Very large repositories.</b> Shrews examines all files for changes before each answer. For the 98,000 files of Linux a question takes about 0.6 s, and more when the computer is busy. For 228,000 files of Unreal Engine on an external USB disk it takes 27 to 39 s.</li>
+<li><b>What is proved.</b> <a href="https://github.com/kkuzar/Shrews/blob/main/proofs/Shrews.lean">Lean proofs</a> cover a model of the index: the packing, the search in it, a stop at any moment, and <code>-in</code>. They do not cover the parsers, SQLite or Zoekt.</li>
 <li><b>Other branches.</b> <code>merge</code> compares names, not types, so it can show a use of a different function with the same name. It uses what your last <code>git fetch</code> got. <code>calls</code> and the graph show only your files.</li>
 <li><b>SCIP data has an age.</b> In files that change later, Shrews uses the syntax tree. The import compares the content, not the file times, but a small change inside one line can stay unseen. Run <code>shrews scip</code> again after large changes.</li>
 </ul>
 <ul lang="zh">
 <li><b>比较单词，不懂意思。</b><code>find</code> 只比较单词。你用的词不在代码里时，semble 这类向量工具找得更多。上面的表格能看到。</li>
 <li><b>很大的仓库。</b>每次回答前，Shrews 要检查所有文件有没有变。Linux 有 98,000 个文件，每次提问大约 0.6 秒；电脑忙时会更久。Unreal Engine 有 228,000 个文件，放在外置 USB 磁盘上，每次提问要 27 到 39 秒。</li>
+<li><b>什么是证明过的。</b><a href="https://github.com/kkuzar/Shrews/blob/main/proofs/Shrews.lean">Lean 证明</a>针对索引的模型：打包、在里面查找、任何时刻中断，以及 <code>-in</code>。不包括解析器、SQLite 和 Zoekt。</li>
 <li><b>其他分支。</b><code>merge</code> 比较的是名字，不是类型，所以可能显示同名的另一个函数。它只用你上次 <code>git fetch</code> 拿到的内容。<code>calls</code> 和图只显示你自己的文件。</li>
 <li><b>SCIP 数据会变旧。</b>之后改过的文件，Shrews 改用语法树。导入时比较的是内容，不是文件时间；但只在一行里的小改动可能看不出来。大改之后请再运行 <code>shrews scip</code>。</li>
 </ul>
