@@ -236,7 +236,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 		return runHome(ctx, x, in, out)
 	}
 	t := time.Now()
-	st, err := x.Update(ctx, cmd == "" || cmd == "index" || cmd == "scip")
+	var st core.Stats
+	if cmd == "s" || cmd == "search" {
+		x, err = x.Prepare(ctx, append([]string{cmd}, args...))
+	} else {
+		st, err = x.Update(ctx, cmd == "" || cmd == "index" || cmd == "scip")
+	}
 	if err != nil {
 		return err
 	}
@@ -532,7 +537,12 @@ func serveMCP(ctx context.Context, x *core.Index, in io.Reader, out io.Writer) e
 		Description: "Ask about the code of this repository. Each question is one command:\n" + core.Usage + "\nAdd -n N to change the number of results. " + core.Labels,
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, a question) (*mcp.CallToolResult, any, error) {
-		if _, err := x.Update(ctx, false); err != nil {
+		var args []string
+		if len(a.Q) == 1 {
+			args = strings.Fields(a.Q[0])
+		}
+		x, err := x.Prepare(ctx, args)
+		if err != nil {
 			return nil, nil, err
 		}
 		var b strings.Builder

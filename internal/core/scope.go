@@ -216,6 +216,7 @@ func covers(rs []rule, file string) bool {
 var builtin = []string{"node_modules/", ".venv/", "__pycache__/"}
 
 type lister struct {
+	filter   func(string) bool
 	x        *Index
 	extra    []string // Scope.Add
 	in, out  [][]rule // a file must match each list in `in`, and no list in `out`
@@ -311,6 +312,10 @@ func (x *Index) newLister(ctx context.Context) (*lister, error) {
 
 // list returns the files to index: all files that Git does not ignore, limited by the scope.
 func (x *Index) list(ctx context.Context) (*lister, error) {
+	return x.listMatching(ctx, nil)
+}
+
+func (x *Index) listMatching(ctx context.Context, filter func(string) bool) (*lister, error) {
 	if x.only != nil {
 		l := &lister{x: x, files: map[string]fileInfo{}, max: math.MaxInt64}
 		x.stat(x.only, func(i int, st stat) { l.add(ctx, x.only[i], st) })
@@ -320,10 +325,11 @@ func (x *Index) list(ctx context.Context) (*lister, error) {
 	if err != nil {
 		return nil, err
 	}
+	l.filter = filter
 	l.do(func() { l.repo(ctx, "") })
 	l.wg.Wait()
 	// The user asked for these by name, so only the exclude lists and max-size are valid there.
-	e := &lister{x: x, out: l.out, max: l.max, slots: l.slots, files: l.files, tooLarge: l.tooLarge,
+	e := &lister{x: x, filter: filter, out: l.out, max: l.max, slots: l.slots, files: l.files, tooLarge: l.tooLarge,
 		folders: map[string]int{}, skips: map[string]string{".": ""}}
 	for _, p := range l.extra {
 		if st, err := os.Stat(x.path(p)); err == nil && !st.IsDir() {
@@ -492,7 +498,11 @@ func (l *lister) repo(ctx context.Context, dir string) {
 		l.walk(ctx, dir, nil)
 		return
 	}
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "ls-files", "-z", "-co", "--exclude-standard").Output()
+	args := []string{"-C", root, "ls-files", "-z", "-co", "--exclude-standard"}
+	if l.filter != nil {
+		args = append(args, "-t", "--stage") // keep gitlinks even when only their children match
+	}
+	out, err := exec.CommandContext(ctx, "git", args...).Output()
 	if err != nil {
 		l.log("git ls-files failed in %s (%v); reading the folders directly", root, err)
 		l.walk(ctx, dir, nil)
@@ -500,6 +510,19 @@ func (l *lister) repo(ctx context.Context, dir string) {
 	}
 	var files []string
 	for f := range strings.SplitSeq(string(out), "\x00") {
+		if l.filter != nil {
+			if len(f) < 3 {
+				continue
+			}
+			tag, meta := f[0], ""
+			f = f[2:]
+			if tag != '?' {
+				meta, f, _ = strings.Cut(f, "\t")
+			}
+			if !strings.HasPrefix(meta, "160000 ") && !strings.HasSuffix(f, "/") && !l.filter(path.Join(dir, f)) {
+				continue
+			}
+		}
 		if f = path.Join(dir, f); f != dir && l.wants(f) {
 			files = append(files, f)
 		}
@@ -536,7 +559,7 @@ func (l *lister) walk(ctx context.Context, dir string, rules []rule) {
 				continue
 			}
 			l.do(func() { l.walk(ctx, rel, rules) })
-		} else if l.wants(rel) {
+		} else if (l.filter == nil || l.filter(rel)) && l.wants(rel) {
 			files = append(files, rel)
 		}
 	}

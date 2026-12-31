@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -90,6 +91,7 @@ type Index struct {
 	mu      sync.Mutex
 	folders map[string]int                       // see lister
 	dir     string                               // of the index
+	live    []fileInfo                           // non-nil only for one narrow text query
 	only    []string                             // these files are the full index, see layer
 	base    *Index                               // the full index below this one, see layer
 	own     *Index                               // the files that differ from base. db joins both
@@ -570,7 +572,7 @@ func (x *Index) Update(ctx context.Context, full bool) (st Stats, err error) {
 				return st, err
 			}
 		}
-		if st.Failed, err = x.apply(ctx, pr, tb, c); err != nil {
+		if st.Failed, err = x.applyBatches(ctx, pr, tb, c, 8192); err != nil {
 			if tb != nil {
 				tb.abort()
 			}
@@ -594,6 +596,29 @@ func hash(b []byte) int64 {
 }
 
 const readError = "read: "
+
+// Commit completed batches under the existing writer lock. After interruption
+// diff checks them against disk again. Text shards still publish as one set.
+func (x *Index) applyBatches(ctx context.Context, pr *progress, tb *textBuild, c change, size int) (int, error) {
+	if len(c.todo) <= size || len(c.gone) != 0 || c.words || x.only != nil {
+		return x.apply(ctx, pr, tb, c)
+	}
+	failed, done := 0, 0
+	for names := range slices.Chunk(sortedKeys(c.todo), size) {
+		batch := change{todo: make(map[string]fileInfo, len(names))}
+		for _, name := range names {
+			batch.todo[name] = c.todo[name]
+		}
+		n, err := x.apply(ctx, pr, tb, batch)
+		failed += n
+		if err != nil {
+			return failed, err
+		}
+		done += len(names)
+		x.Log("checkpoint: saved %d of %d files", done, len(c.todo))
+	}
+	return failed, nil
+}
 
 // apply parses files in parallel and writes them in one transaction, in the order of their paths.
 // With tb, it also gives them to the text index.
