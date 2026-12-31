@@ -90,6 +90,7 @@ type Index struct {
 	only    []string       // these files are the full index, see side
 	here    *Index         // for the index of another branch: the main one, and the files that are different there
 	hidden  map[string]bool
+	skip    string // a JSON list of files that defs leaves out
 }
 
 // FindRoot goes up from dir to the closest folder with an index or a Git repository.

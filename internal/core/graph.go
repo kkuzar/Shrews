@@ -153,7 +153,7 @@ func newWeb() *web {
 
 const inList = " IN (SELECT value FROM json_each(?))"
 
-func jsonList(ids []int64) string {
+func jsonList[T any](ids []T) string {
 	b, _ := json.Marshal(ids)
 	return string(b)
 }
@@ -197,6 +197,11 @@ func (g *web) readDefs(ctx context.Context, q querier, where string, a ...any) e
 	}, "SELECT id, file, name, parent, kind, line FROM def WHERE kind<>'file' "+where+" ORDER BY id", a...); err != nil {
 		return err
 	}
+	g.sort()
+	return nil
+}
+
+func (g *web) sort() {
 	slices.SortFunc(g.nodes, func(a, b node) int { return a.compare(&b, 4) })
 	g.byParent = make([]int32, len(g.nodes))
 	for i := range g.byParent {
@@ -205,7 +210,6 @@ func (g *web) readDefs(ctx context.Context, q querier, where string, a ...any) e
 	slices.SortFunc(g.byParent, func(i, j int32) int {
 		return cmp.Or(g.nodes[i].compare(&g.nodes[j], 2), cmp.Compare(g.nodes[i].parent, g.nodes[j].parent))
 	})
-	return nil
 }
 
 func each(ctx context.Context, q querier, f func(*sql.Rows) error, query string, a ...any) error {

@@ -35,6 +35,9 @@ const Labels = `Labels: [exact] = compiler data (SCIP). [syntax] = same name in 
 const defCols = "d.id, d.name, d.parent, d.kind, d.sig, f.path, f.lang, d.doc, d.line, d.end FROM def d JOIN file f ON f.id=d.file "
 
 func (x *Index) defs(ctx context.Context, where string, a ...any) ([]Def, error) {
+	if x.skip != "" { // before a LIMIT
+		where, a = "AND f.path NOT"+inList+" "+where, append([]any{x.skip}, a...)
+	}
 	return queryDefs(ctx, x.db, where, a...)
 }
 
@@ -259,11 +262,8 @@ func (x *Index) find(ctx context.Context, w *meter, q string, n int) error {
 func (x *Index) Find(ctx context.Context, q string, n int) ([]Def, error) {
 	own := 0
 	ds, err := both(x, func(i *Index) ([]Def, error) {
-		if x.here == nil {
-			return i.findIn(ctx, q, n)
-		}
-		ds, err := i.findIn(ctx, q, n*3) // the caller removes some
-		if i != x.here {
+		ds, err := i.findIn(ctx, q, n)
+		if i.skip == "" {
 			own = len(ds)
 		}
 		return ds, err
@@ -310,19 +310,24 @@ func (x *Index) findIn(ctx context.Context, q string, n int) ([]Def, error) {
 		return nil, errors.New("the words of `find` are missing; run `shrews index`")
 	}
 	defer db.Close()
-	best := [][2]float64{} // id and score
-	if err := each(ctx, db, func(rows *sql.Rows) error {
-		best = append(best, [2]float64{})
-		return rows.Scan(&best[len(best)-1][0], &best[len(best)-1][1])
-	}, "SELECT rowid, bm25(ft,5,2,1) AS s FROM ft WHERE ft MATCH ? ORDER BY s LIMIT ?", strings.Join(terms, " OR "), n*5+20); err != nil {
-		return nil, err
+	for limit := n*5 + 20; ; limit *= 8 {
+		best := [][2]float64{} // id and score
+		if err := each(ctx, db, func(rows *sql.Rows) error {
+			best = append(best, [2]float64{})
+			return rows.Scan(&best[len(best)-1][0], &best[len(best)-1][1])
+		}, "SELECT rowid, bm25(ft,5,2,1) AS s FROM ft WHERE ft MATCH ? ORDER BY s LIMIT ?", strings.Join(terms, " OR "), limit); err != nil {
+			return nil, err
+		}
+		b, err := json.Marshal(best)
+		if err != nil {
+			return nil, err
+		}
+		ds, err := x.defs(ctx, `JOIN json_each(?) r ON d.id=r.value->>0
+			ORDER BY r.value->>1 * CASE WHEN f.path LIKE '%test%' THEN ? ELSE 1 END, r.key LIMIT ?`, string(b), weight, n)
+		if err != nil || x.skip == "" || len(ds) >= n || len(best) < limit {
+			return ds, err
+		} // else the best ones are in files that are different on the other branch
 	}
-	b, err := json.Marshal(best)
-	if err != nil {
-		return nil, err
-	}
-	return x.defs(ctx, `JOIN json_each(?) r ON d.id=r.value->>0
-		ORDER BY r.value->>1 * CASE WHEN f.path LIKE '%test%' THEN ? ELSE 1 END, r.key LIMIT ?`, string(b), weight, n)
 }
 
 func (x *Index) lines(file string) []string {
@@ -365,8 +370,9 @@ func (x *Index) inFile(ctx context.Context, file string) ([]Def, error) {
 
 // showFile answers for the last part of a path. It returns false if no file has it.
 func (x *Index) showFile(ctx context.Context, w *meter, name string) (bool, error) {
+	hidden := len(x.hidden)
 	fs, err := both(x, func(x *Index) ([]fileInfo, error) {
-		return x.files(ctx, "WHERE substr(path, -length(?1)) = ?1 ORDER BY path LIMIT 11", "/"+strings.TrimPrefix(name, "/"))
+		return x.files(ctx, "WHERE substr(path, -length(?1)) = ?1 ORDER BY path LIMIT ?2", "/"+strings.TrimPrefix(name, "/"), 11+hidden)
 	}, func(f fileInfo) string { return f.path })
 	if err != nil || len(fs) == 0 {
 		return false, err

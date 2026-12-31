@@ -2,12 +2,14 @@ package core
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type gitRepo struct {
@@ -17,7 +19,9 @@ type gitRepo struct {
 
 func (r gitRepo) do(args ...string) string {
 	r.t.Helper()
-	out, err := exec.Command("git", append([]string{"-C", r.Root}, args...)...).CombinedOutput()
+	cmd := exec.Command("git", append([]string{"-C", r.Root, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		r.t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
@@ -54,12 +58,6 @@ func (r gitRepo) names() string {
 
 func gitSetup(t *testing.T) gitRepo {
 	t.Helper()
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
-	for _, who := range []string{"AUTHOR", "COMMITTER"} {
-		t.Setenv("GIT_"+who+"_NAME", "t")
-		t.Setenv("GIT_"+who+"_EMAIL", "t@example.com")
-	}
 	r := gitRepo{setup(t), t}
 	r.do("init", "-q", "-b", "main")
 	r.commit(nil)
@@ -173,6 +171,108 @@ func TestOtherBranchScope(t *testing.T) {
 	update(t, r.Index, true)
 	got := ask(t, r.Index, "show", "Made", "Hand", "Large", "-in", "main")
 	has(t, got, "no definition of Made", "a/b.go:3 func", "no definition of Large")
+}
+
+// A repository must not send the writes and deletes of Shrews to a different place.
+func TestBranchLinks(t *testing.T) {
+	out := t.TempDir()
+	write(t, out, "keep/a.txt", "mine")
+	for name, at := range map[string]string{"all": dirName + "/branches", "one": dirName + "/branches/main/files", "case": ".SHREWS/branches"} {
+		for _, tracked := range []bool{true, false} {
+			t.Run(fmt.Sprint(name, tracked), func(t *testing.T) {
+				r := gitSetup(t)
+				link := filepath.Join(r.Root, at)
+				if err := firstErr(os.MkdirAll(filepath.Dir(link), 0o755), os.Symlink(out, link)); err != nil {
+					t.Skip(err)
+				}
+				if tracked {
+					r.do("add", "-f", at)
+					r.do("commit", "-qm", "x")
+				}
+				r.Branches(t.Context()) // on main, it deletes old folders
+				r.do("checkout", "-qb", "work")
+				r.commit(map[string]string{"main.go": "package main\n"})
+				r.Branches(t.Context())
+				if es, err := os.ReadDir(out); err != nil || len(es) != 1 || !fileExists(filepath.Join(out, "keep/a.txt")) {
+					t.Error(es, err)
+				}
+			})
+		}
+	}
+}
+
+func TestBranchLimits(t *testing.T) {
+	r := gitSetup(t)
+	r.commit(map[string]string{"z/z.go": "package z\n\nfunc PaymentRefund() {}\n", "large.go": "package main\n\nfunc Large() {}\n//" + strings.Repeat("x", 3<<20), "far/f.go": "package far\n\nfunc Far() {}\n",
+		"crlf.go": "package main\n\nfunc One() {\n\tprintln(1)\n}\n\nfunc Two() {\n\tprintln(2)\n}\n"})
+	r.do("checkout", "-qb", "work")
+	files := map[string]string{"large.go": "package main\n", "far/f.go": "package far\n\n// Far is far.\nfunc Far() {}\n",
+		"crlf.go": "package main\n\nfunc One() {\n\tprintln(1)\n}\n\nfunc Two() {\n\tprintln(3)\n}\n"}
+	for i := range 250 {
+		files[fmt.Sprintf("a%d/z.go", i)] = "package z\n\nfunc PaymentRefund() {}\n"
+	}
+	r.commit(files)
+	write(t, r.Root, "nested/n.go", "package n\n\nfunc Nested() {}\n")
+	r.do("init", "-q", "nested")
+	update(t, r.Index, true)
+	r.Branches(t.Context())
+	has(t, ask(t, r.Index, "find", "payment refund", "-in", "main"), "z/z.go:3")
+	has(t, ask(t, r.Index, "show", "z.go", "PaymentRefund", "-in", "main"), "z/z.go\n", "z/z.go:3 function")
+	has(t, ask(t, r.Index, "show", "Nested"), "nested/n.go:3")
+	has(t, ask(t, r.Index, "show", "Large", "Nested", "-in", "main"), "no definition of Large", "no definition of Nested")
+	write(t, r.Root, ".shrewsrc", "max-size 5MB\n")
+	update(t, r.Index, true)
+	has(t, ask(t, r.Index, "show", "Large", "-in", "main"), "large.go:3")
+
+	// Only the time of a file changes: it does not differ, and Git's own index stays.
+	index := filepath.Join(r.Root, ".git/index")
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(r.Root, "z/z.go"), at, at); err != nil {
+		t.Fatal(err)
+	}
+	fs, err := r.differ(t.Context(), "main")
+	if _, ok := fs["z/z.go"]; ok || err != nil {
+		t.Error(fs, err)
+	}
+	if after, _ := os.ReadFile(index); !bytes.Equal(before, after) {
+		t.Error("the index of Git changed")
+	}
+
+	if err := os.RemoveAll(filepath.Join(r.Root, "nested")); err != nil {
+		t.Fatal(err)
+	}
+	r.do("checkout", "-q", "main")
+	r.commit(map[string]string{"crlf.go": "package main\n\nfunc One() {\n\tprintln(9)\n}\n\nfunc Two() {\n\tprintln(2)\n}\n", "u.go": "package main\n\nfunc use() { Far() }\n"})
+	r.do("checkout", "-q", "work")
+	r.do("sparse-checkout", "set", "z")
+	b, err := os.ReadFile(filepath.Join(r.Root, "crlf.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, r.Root, "crlf.go", strings.ReplaceAll(string(b), "\n", "\r\n"))
+	update(t, r.Index, true)
+	has(t, ask(t, r.Index, "merge"), "changed on both sides: 0\n", "used in files that they changed [syntax]: 0\n")
+}
+
+// A Mac cannot hold both Docs and docs/. The other files must stay.
+func TestBranchBadName(t *testing.T) {
+	r := gitSetup(t)
+	r.do("checkout", "-qb", "work")
+	r.commit(map[string]string{"main.go": "package main\n"})
+	x := opened(t)
+	blob, err := r.differ(t.Context(), "main", "work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, n := blob["main.go"].old, 0
+	r.Log = func(string, ...any) { n++ }
+	if err := r.copyFiles(t.Context(), x.Root, map[string]string{"d": id, "d/e.go": id, "f.go": id}, 1000); err != nil || n != 1 || !fileExists(filepath.Join(x.Root, "files/f.go")) {
+		t.Error(err, n)
+	}
 }
 
 func TestMerge(t *testing.T) {

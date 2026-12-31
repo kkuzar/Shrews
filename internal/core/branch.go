@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // The index of another branch has only the files that differ from the disk. They are copies in .shrews/branches/NAME/,
@@ -42,7 +43,15 @@ func (x *Index) gitCmd(ctx context.Context, args ...string) *exec.Cmd {
 }
 
 func (x *Index) git(ctx context.Context, args ...string) (string, error) {
-	out, err := x.gitCmd(ctx, args...).Output()
+	return x.gitWith(ctx, "", args...)
+}
+
+func (x *Index) gitWith(ctx context.Context, index string, args ...string) (string, error) {
+	cmd := x.gitCmd(ctx, args...)
+	if index != "" {
+		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
+	}
+	out, err := cmd.Output()
 	if e := (*exec.ExitError)(nil); errors.As(err, &e) && len(e.Stderr) > 0 {
 		err = fmt.Errorf("git %s: %s", args[0], bytes.TrimSpace(e.Stderr))
 	}
@@ -109,14 +118,35 @@ func (x *Index) Branches(ctx context.Context) (out []Branch) {
 		_ = s.Close()
 		out = append(out, Branch{name, len(s.hidden)})
 	}
-	if ctx.Err() == nil {
-		for _, d := range listDir(filepath.Join(x.Root, dirName, branchDir), "*") {
-			if !keep[filepath.Base(d)] {
-				_ = os.RemoveAll(d)
-			}
+	old := slices.DeleteFunc(listDir(filepath.Join(x.Root, dirName, branchDir), "*"), func(d string) bool { return keep[filepath.Base(d)] })
+	if len(old) == 0 || x.safe(ctx, "") != nil {
+		return out
+	}
+	if unlock, err := x.lock(ctx, true); err == nil {
+		defer unlock()
+		for _, d := range old {
+			_ = os.RemoveAll(d)
 		}
 	}
 	return out
+}
+
+// safe tells if the folder of a branch belongs to Shrews. A repository can hold a link with this name,
+// and then a write or a delete would change files in a different place.
+func (x *Index) safe(ctx context.Context, name string) error {
+	if !fileExists(x.path(".git")) {
+		return errors.New("branches need a Git repository, and the index in its top folder")
+	}
+	if out, err := x.git(ctx, "ls-files", "-z", "--", ":(icase)"+dirName); err != nil || out != "" {
+		return errors.Join(err, fmt.Errorf("the repository holds files in %s; remove them from Git to index other branches", dirName))
+	}
+	dir := filepath.Join(x.Root, dirName, branchDir)
+	for _, d := range []string{dir, filepath.Join(dir, name), filepath.Join(dir, name, "files")} {
+		if st, err := os.Lstat(d); err == nil && !st.IsDir() {
+			return fmt.Errorf("%s is not a folder", d)
+		}
+	}
+	return nil
 }
 
 // diffFile is a file that differs. An empty id: the file is not there on that side.
@@ -124,7 +154,27 @@ type diffFile struct{ old, new string }
 
 // differ compares two commits, or a commit with the disk when there is one. A link or a submodule has no id.
 func (x *Index) differ(ctx context.Context, commits ...string) (map[string]diffFile, error) {
-	out, err := x.git(ctx, slices.Concat([]string{"diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff", "--no-relative"}, commits, []string{"--"})...)
+	index := ""
+	if len(commits) == 1 { // git diff writes the new times of files to its index, so it gets a copy
+		p, err := x.git(ctx, "rev-parse", "--git-path", "index")
+		if err != nil {
+			return nil, err
+		}
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(x.Root, p)
+		}
+		tmp, err := os.MkdirTemp("", "shrews")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(tmp)
+		index = filepath.Join(tmp, "index")
+		b, err := os.ReadFile(p)
+		if err := firstErr(err, os.WriteFile(index, b, 0o600)); err != nil {
+			return nil, err
+		}
+	}
+	out, err := x.gitWith(ctx, index, slices.Concat([]string{"diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff", "--no-relative"}, commits, []string{"--"})...)
 	if err != nil {
 		return nil, err
 	}
@@ -193,8 +243,8 @@ func (x *Index) blobs(ctx context.Context, ids []string, limit int64, f func(i i
 
 // side makes the index of another branch current. It answers questions as if that branch were on the disk.
 func (x *Index) side(ctx context.Context, name string, most int) (_ *Index, err error) {
-	if !fileExists(x.path(".git")) {
-		return nil, errors.New("branches need a Git repository, and the index in its top folder")
+	if err := x.safe(ctx, url.PathEscape(name)); err != nil {
+		return nil, err
 	}
 	commit, err := x.git(ctx, "rev-parse", "-q", "--verify", "--end-of-options", name+"^{commit}")
 	if err != nil {
@@ -215,7 +265,7 @@ func (x *Index) side(ctx context.Context, name string, most int) (_ *Index, err 
 	for p, f := range fs {
 		hidden[p] = true
 		if f.old != "" && filepath.IsLocal(filepath.FromSlash(p)) && l.wants(p) {
-			want[p] = f.old
+			want[p] = fmt.Sprint(f.old, " ", l.max) // with a new limit, all files come again
 		}
 	}
 	dir := filepath.Join(x.Root, dirName, branchDir, url.PathEscape(name))
@@ -227,7 +277,7 @@ func (x *Index) side(ctx context.Context, name string, most int) (_ *Index, err 
 		err = x.copyFiles(ctx, dir, want, l.max)
 		unlock()
 		if err != nil {
-			return nil, errors.Join(err, os.RemoveAll(dir)) // the next time, it starts from zero
+			return nil, err
 		}
 	}
 	s, err := Open(filepath.Join(dir, "files"))
@@ -245,6 +295,16 @@ func (x *Index) side(ctx context.Context, name string, most int) (_ *Index, err 
 		}
 		for _, p := range fs {
 			hidden[p] = true
+			if !strings.HasSuffix(p, "/") {
+				continue
+			}
+			in, err := x.files(ctx, "WHERE substr(path,1,length(?1))=?1", p) // a repository in this one
+			if err != nil {
+				return nil, errors.Join(err, s.Close())
+			}
+			for _, f := range in {
+				hidden[f.path] = true
+			}
 		}
 	}
 	s.here, s.hidden = x, hidden
@@ -262,17 +322,18 @@ func copied(dir string) map[string]string {
 	return m
 }
 
-// copyFiles changes only the files with a new id.
+// copyFiles changes only the files with a new id. Without blobList, the last copy did not end, and it starts from zero.
 func (x *Index) copyFiles(ctx context.Context, dir string, want map[string]string, limit int64) error {
-	s := &Index{Root: filepath.Join(dir, "files")}
-	save := func(m map[string]string) error {
-		b, _ := json.Marshal(m)
-		return os.WriteFile(filepath.Join(dir, blobList), b, 0o644)
+	s, state, has := &Index{Root: filepath.Join(dir, "files")}, filepath.Join(dir, blobList), copied(dir)
+	if len(has) == 0 {
+		if err := os.RemoveAll(s.Root); err != nil {
+			return err
+		}
 	}
-	has := copied(dir)
-	same := maps.Clone(has)
-	maps.DeleteFunc(same, func(p, id string) bool { return want[p] != id })
-	if err := firstErr(os.MkdirAll(s.Root, 0o755), save(same)); err != nil { // after a crash, the others come again
+	if err := os.Remove(state); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.MkdirAll(s.Root, 0o755); err != nil {
 		return err
 	}
 	for p := range has {
@@ -284,8 +345,9 @@ func (x *Index) copyFiles(ctx context.Context, dir string, want map[string]strin
 	}
 	var paths, ids []string
 	for _, p := range sortedKeys(want) {
-		if same[p] == "" {
-			paths, ids = append(paths, p), append(ids, want[p])
+		if has[p] != want[p] {
+			id, _, _ := strings.Cut(want[p], " ")
+			paths, ids = append(paths, p), append(ids, id)
 		}
 	}
 	if err := x.blobs(ctx, ids, limit, func(i int, b []byte) error {
@@ -294,11 +356,17 @@ func (x *Index) copyFiles(ctx context.Context, dir string, want map[string]strin
 			_ = os.Remove(to)
 			return nil
 		}
-		return firstErr(os.MkdirAll(filepath.Dir(to), 0o755), os.WriteFile(to, b, 0o644))
+		err := firstErr(os.MkdirAll(filepath.Dir(to), 0o755), os.WriteFile(to, b, 0o644))
+		if err != nil && !errors.Is(err, syscall.ENOSPC) { // such as Docs and docs/ on a Mac
+			x.Log("branch file left out: %v", err)
+			return nil
+		}
+		return err
 	}); err != nil {
 		return err
 	}
-	return save(want)
+	b, err := json.Marshal(want)
+	return firstErr(err, os.WriteFile(state, b, 0o644))
 }
 
 // untracked gives the files that no branch has.
@@ -316,7 +384,9 @@ func both[T any](x *Index, f func(*Index) ([]T, error), file func(T) string) ([]
 	if err != nil {
 		return nil, err
 	}
-	b, err := f(x.here)
+	rest := x.here.alone()
+	rest.skip = jsonList(sortedKeys(x.hidden))
+	b, err := f(rest)
 	return append(a, slices.DeleteFunc(b, func(v T) bool { return x.hidden[file(v)] })...), err
 }
 
@@ -508,6 +578,8 @@ func (x *Index) changes(ctx context.Context, fs map[string]diffFile, disk bool) 
 		if disk {
 			if b, err := os.ReadFile(x.path(p)); err == nil {
 				add(p, true, b)
+			} else if strings.Trim(fs[p].new, "0") != "" { // a sparse checkout does not have it
+				jobs, ids = append(jobs, job{p, true}), append(ids, fs[p].new)
 			}
 		} else if fs[p].new != "" {
 			jobs, ids = append(jobs, job{p, true}), append(ids, fs[p].new)
@@ -529,6 +601,7 @@ type part struct {
 
 // parts gives the definitions of a file. The text of a type does not have its methods, so a change of one is not a change of the type.
 func parts(file string, src []byte) map[defKey]part {
+	src = bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n")) // the disk can have other line ends than Git
 	ds, _, err := parse(langOf(file, src), src)
 	if err != nil {
 		return nil
