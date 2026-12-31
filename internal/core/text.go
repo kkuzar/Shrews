@@ -296,16 +296,20 @@ func (x *Index) textParts(ctx context.Context, q query.Q) (hits []Hit, partial b
 }
 
 func (x *Index) text(ctx context.Context, pq query.Q) (hits []Hit, partial bool, err error) {
-	shards, err := x.openShards(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	all, err := x.files(ctx, "") // one query, so each file is in exactly one of the two groups
-	if err != nil {
-		for _, s := range shards {
-			s.Close()
+	var shards []zoekt.Searcher
+	all := x.live
+	if all == nil {
+		shards, err = x.openShards(ctx)
+		if err != nil {
+			return nil, false, err
 		}
-		return nil, false, err
+		all, err = x.files(ctx, "") // one query, so each file is in exactly one of the two groups
+		if err != nil {
+			for _, s := range shards {
+				s.Close()
+			}
+			return nil, false, err
+		}
 	}
 	var live []fileInfo
 	fresh := map[string]bool{}

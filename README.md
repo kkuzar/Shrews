@@ -71,6 +71,10 @@ CLI exit codes are `0` for success, `1` for no match and `2` for an error. For s
 
 When a bare name has more than five definitions, `show`, `refs` and `calls` start with a short count by file. Choose a type or file with `Store.Open` or `store.go:Open`, or add `-n N` for results across definitions.
 
+For a narrow text search, try `shrews s 'pub fn open file:^src/'`. Simple positive file filters can read the current files directly (up to 500 files and 24 MiB). Broader queries, shared worktrees and other branches use the normal refresh.
+
+Large initial builds save parsed files in batches of 8,192. If the caller stops, repeat the command. Shrews checks saved files for changes before continuing and publishes text shards together. Use `shrews status` to see progress.
+
 ### The screen: `shrews tui`
 
 [See each page as a recording.](https://kkuzar.github.io/Shrews/docs.html#tutorials)

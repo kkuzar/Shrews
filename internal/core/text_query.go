@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/sourcegraph/zoekt/query"
 )
@@ -83,4 +84,51 @@ func (x *Index) searchText(ctx context.Context, q string) (hits []Hit, partial b
 		}
 	}
 	return hits, partial, note, err
+}
+
+var simpleFile = regexp.MustCompile(`^file:(\^?[a-zA-Z0-9_./-]+)$`)
+
+func fileFilter(args []string) *regexp.Regexp {
+	if len(args) < 2 || args[0] != "s" && args[0] != "search" {
+		return nil
+	}
+	q := strings.Join(args[1:], " ")
+	if strings.Contains(q, "-in") || strings.ContainsAny(q, "\"\\") {
+		return nil
+	}
+	_, filters, _ := textPattern(q)
+	for _, f := range strings.Fields(filters) {
+		if m := simpleFile.FindStringSubmatch(f); m != nil {
+			// A superset is safe. Zoekt still applies the full query and case rules.
+			re, _ := regexp.Compile("(?i)" + m[1])
+			return re
+		}
+	}
+	return nil
+}
+
+// Prepare returns a borrowed view for one question. Narrow text searches read
+// current files directly, without changing the persistent index or its scope.
+func (x *Index) Prepare(ctx context.Context, args []string) (*Index, error) {
+	if re := fileFilter(args); re != nil && x.own == nil && x.only == nil {
+		start := time.Now()
+		l, err := x.listMatching(ctx, re.MatchString)
+		if err != nil {
+			return nil, err
+		}
+		var size int64
+		for _, file := range l.files {
+			size += file.size
+		}
+		if len(l.files) <= maxOverlay && size <= 24<<20 {
+			live := make([]fileInfo, 0, len(l.files))
+			for _, name := range sortedKeys(l.files) {
+				live = append(live, l.files[name])
+			}
+			x.record("update", event{Files: len(live), List: time.Since(start).Milliseconds()}, start, nil)
+			return &Index{Root: x.Root, dir: x.dir, db: x.db, Version: x.Version, live: live}, nil
+		}
+	}
+	_, err := x.Update(ctx, false)
+	return x, err
 }

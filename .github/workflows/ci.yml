@@ -60,6 +60,8 @@ jobs:
           SHREWS_ARCHIVE: dist
           SHREWS_BIN: ${{ runner.temp }}/bin
       - run: '"$RUNNER_TEMP/bin/shrews" find "resolve a name to a definition"'
+      - name: Measure refresh and verify spaced searches on a generated repository
+        run: python3 .github/refresh.py "$RUNNER_TEMP/bin/shrews"
   filesystem:
     strategy:
       matrix:
