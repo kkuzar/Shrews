@@ -26,13 +26,16 @@ func TestTextOrder(t *testing.T) {
 	x := setup(t)
 	for path, line := range map[string]string{
 		"readme.md": "RankMe", "a.pb.go": "func RankMe() {}", "b_test.go": "func RankMe() {}",
-		"c.go": "func other() {\n RankMe()\n}", "z.go": "func RankMe() {}",
+		"c.go": "func other() {\n RankMe()\n}", "z.go": "// RankMe is here.\nfunc RankMe() {}",
 	} {
 		write(t, x.Root, path, "package p\n"+line+"\n")
 	}
 	update(t, x, false)
 	got := ask(t, x, "s", "RankMe")
-	has(t, ask(t, x, "s", "RankMe", "-n", "1"), "z.go", "definitions 1, code 1, tests 1, generated 1, docs 1")
+	has(t, ask(t, x, "s", "RankMe", "-n", "1"), "z.go", "func RankMe()", "definitions 1, code 2, tests 1, generated 1, docs 1")
+	if strings.Count(got, "z.go\n") != 1 {
+		t.Fatalf("split file group: %s", got)
+	}
 	tail := got
 	for _, path := range []string{"z.go", "c.go", "b_test.go", "a.pb.go", "readme.md"} {
 		var ok bool

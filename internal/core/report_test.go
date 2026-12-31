@@ -101,11 +101,15 @@ func TestLogValues(t *testing.T) {
 	if e := last(); e.Miss != 0 || e.Cut != 1 || e.Tokens == 0 {
 		t.Errorf("%+v", e)
 	}
-	_ = x.Run(t.Context(), &bytes.Buffer{}, []string{"s", "["})
+	_ = x.Run(t.Context(), &bytes.Buffer{}, []string{"s", "file:["})
 	if e := last(); e.Err != 1 {
 		t.Errorf("%+v", e)
 	}
 	has(t, report(t, x), "1.2.3", "50%", "<1 ms")
+	has(t, ask(t, x, "s", "["), "literal")
+	if e := last(); e.Err != 0 {
+		t.Errorf("literal fallback logged as an error: %+v", e)
+	}
 
 	t.Setenv("SHREWS_LOG", "off")
 	n := len(logLines(t, x))

@@ -302,7 +302,11 @@ func TestTerminal(t *testing.T) {
 		t.Helper()
 		out.Reset()
 		log.Reset()
-		if err := run(t.Context(), append([]string{"-C", dir}, strings.Fields(args)...), in, &out, &log); err != nil {
+		var wantErr error
+		if args == "refs nothing" {
+			wantErr = errNoMatch
+		}
+		if err := run(t.Context(), append([]string{"-C", dir}, strings.Fields(args)...), in, &out, &log); err != wantErr {
 			t.Fatalf("%s: %v", args, err)
 		}
 		return out.String(), log.String()
