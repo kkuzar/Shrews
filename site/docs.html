@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shrews documentation</title>
+<meta name="description" content="How to use Shrews: questions, tutorials with recorded screens, branches, worktrees, merges, settings, formats, measured results and limits.">
+<meta property="og:title" content="Shrews: small, exact answers about code">
+<meta property="og:url" content="https://kkuzar.github.io/Shrews/">
+<meta property="og:image" content="https://kkuzar.github.io/Shrews/logo.png">
+<link rel="icon" href="favicon.png">
+<link rel="preload" href="recursive-casual.woff2" as="font" type="font/woff2" crossorigin>
+<script>
+{let l=/[?&]lang=(en|zh)/.exec(location.search)?.[1],t;try{l??=localStorage.shrewsLang;t=localStorage.shrewsTheme}catch{}const r=document.documentElement;r.dataset.l=r.lang=l||(/^zh/i.test(navigator.language)?'zh':'en');if(t)r.dataset.theme=t}
+</script>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="docs.css">
+<script data-goatcounter="https://shrews.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body>
+<header class="top plain"><div class="wrap">
+<a class="name" href="./"><img src="favicon.png" width="36" height="36" alt="">Shrews</a>
+<a href="docs.html" aria-current="page"><span lang="en">Docs</span><span lang="zh">文档</span></a>
+<a href="docs.html#results"><span lang="en">Results</span><span lang="zh">评测</span></a>
+<a href="demo.html"><span lang="en">Live graph</span><span lang="zh">在线关系图</span></a>
+<a href="https://github.com/kkuzar/Shrews">GitHub</a>
+<div class="set"><button id="lang" type="button">中文</button><button id="theme" type="button" aria-label="Light or dark / 浅色或深色"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 2a8 8 0 010 16z" fill="currentColor"/></svg></button></div>
+</div></header>
+<div class="wrap page">
+<nav class="toc" aria-label="Contents / 目录"><ol><li><a href="#use"><span lang="en">Use</span><span lang="zh">用法</span></a></li><li><a href="#tutorials"><span lang="en">Tutorials: the screen</span><span lang="zh">教程：界面</span></a></li><li><a href="#tut-ask"><span lang="en">Tutorials: ask</span><span lang="zh">教程：提问</span></a></li><li class=sub><a href="#merge"><span lang="en">Before you merge</span><span lang="zh">合并之前</span></a></li><li class=sub><a href="#branches"><span lang="en">Other branches</span><span lang="zh">其他分支</span></a></li><li class=sub><a href="#all-branches"><span lang="en">All local branches</span><span lang="zh">所有本地分支</span></a></li><li class=sub><a href="#worktrees"><span lang="en">Worktrees</span><span lang="zh">Worktree</span></a></li><li><a href="#tut-control"><span lang="en">Tutorials: the index</span><span lang="zh">教程：管理索引</span></a></li><li><a href="#tut-exact"><span lang="en">Exact answers, graphs</span><span lang="zh">精确答案和图</span></a></li><li><a href="#reference"><span lang="en">Reference</span><span lang="zh">参考</span></a></li><li><a href="#results"><span lang="en">Results</span><span lang="zh">评测</span></a></li><li><a href="#limits"><span lang="en">Limits</span><span lang="zh">限制</span></a></li></ol></nav>
+<main class="doc">
+<h1><span lang="en">Documentation</span><span lang="zh">文档</span></h1>
+<p class="lead"><span lang="en">Install Shrews from <a href="./#install">the front page</a>, then ask your first question. The rest is here when you need it.</span><span lang="zh">先从<a href="./#install">首页</a>安装 Shrews，然后问第一个问题。其他内容，需要时再看。</span></p>
+<section id="use">
+<div>
+<h2><span lang="en">Ask one of five questions</span><span lang="zh">只有五种问题</span></h2>
+<div class="two">
+<div>
+<p lang="en">The first question makes the index. After that, Shrews reads changed files again before each answer, so an answer is never older than your last save.</p>
+<p lang="zh">第一次提问会自动建索引。以后每次回答之前，Shrews 都会重读改过的文件，所以答案不会比你上次保存更旧。</p>
+<pre>shrews                      <span lang="en"># make or update the index</span><span lang="zh"># 建立或更新索引</span>
+shrews tui                  <span lang="en"># the same on a screen, with the graph</span><span lang="zh"># 同上，有界面和关系图</span>
+shrews find changed files   <span lang="en"># I do not know the name</span><span lang="zh"># 不知道名字</span>
+shrews show Index.Update    <span lang="en"># source of one definition</span><span lang="zh"># 一个定义的源码</span>
+shrews refs Close           <span lang="en"># who uses it, and where</span><span lang="zh"># 谁用了它，在哪里</span>
+shrews calls Index.Text     <span lang="en"># calls and callers</span><span lang="zh"># 它调用谁，谁调用它</span>
+shrews s 'Open.*err lang:go' <span lang="en"># text or regex</span><span lang="zh"># 文本或正则</span>
+shrews graph                <span lang="en"># the graph in your browser</span><span lang="zh"># 在浏览器里看图</span>
+shrews merge                <span lang="en"># what a merge of the base branch breaks</span><span lang="zh"># 合并上级分支会弄坏什么</span>
+shrews show Price -in main  <span lang="en"># the same question on another branch</span><span lang="zh"># 在另一个分支上问同样的问题</span>
+shrews index -branches      <span lang="en"># all local branches, and worktrees share the index</span><span lang="zh"># 所有本地分支，worktree 共用索引</span></pre>
+<p class="note" lang="en"><code>shrews</code> alone makes or updates the index and ends. <code>shrews tui</code> opens the screen with the graph. <code>node_modules</code> stays out; <code>shrews index -add node_modules/react</code> adds one package. <code>shrews report -bench</code> measures Shrews on your repository and prints rounded numbers without names or paths. Nothing is sent.</p>
+<p class="note" lang="zh">只输入 <code>shrews</code> 会建立或更新索引，然后结束。<code>shrews tui</code> 打开带关系图的界面。<code>node_modules</code> 默认不索引；<code>shrews index -add node_modules/react</code> 加上一个包。<code>shrews report -bench</code> 在你的仓库上测量 Shrews，只打印取整的数字，没有名字和路径。从不上传。</p>
+<h3><span lang="en">Connect an agent</span><span lang="zh">连接 agent</span></h3>
+<div class="cmd"><code>shrews agents -install</code><button type="button" class="cp"><span lang="en">Copy</span><span lang="zh">复制</span></button></div>
+<div class="cmd"><code>claude mcp add shrews -- shrews mcp</code><button type="button" class="cp"><span lang="en">Copy</span><span lang="zh">复制</span></button></div>
+<div class="cmd"><code>mkdir -p .agents/skills/shrews &amp;&amp; shrews agents &gt; .agents/skills/shrews/SKILL.md</code><button type="button" class="cp"><span lang="en">Copy</span><span lang="zh">复制</span></button></div>
+<p class="note"><span lang="en">Use one of the three. The first is for Claude Code and Codex: it writes the instructions for all repositories to <code>~/.claude/CLAUDE.md</code> and <code>~/.codex/AGENTS.md</code>. Run it again after an update: it replaces only its own section. The second starts an MCP server over stdio with one tool. The third is for each other agent, or for one repository only: it prints a skill in Markdown. Save it as <code>shrews/SKILL.md</code> in the folder where your agent reads skills.</span><span lang="zh">三个选一个。第一个用于 Claude Code 和 Codex：把说明写进 <code>~/.claude/CLAUDE.md</code> 和 <code>~/.codex/AGENTS.md</code>，对所有仓库有效。升级后可以再运行一次，它只替换自己那一段。第二个通过 stdio 启动 MCP 服务，只有一个工具。第三个用于其他 agent，或者只用在一个仓库里：打印一个 Markdown 格式的 skill。在你的 agent 读取 skill 的文件夹里，保存成 <code>shrews/SKILL.md</code>。</span></p>
+</div>
+<div>
+<pre>$ shrews refs lister.add
+def internal/core/scope.go:401-415 func (l *lister) add(ctx context.Context, rel string, st stat)
+2 uses in 1 files <b>[exact]</b>
+internal/core/scope.go
+  in lister.repo
+    436 l.x.stat(files, func(i int, st stat) { l.add(ctx, files[i], st) })
+  in lister.walk
+    472 l.x.stat(files, func(i int, st stat) { l.add(ctx, files[i], st) })</pre>
+<dl class="lab">
+<dt>[exact]</dt><dd><span lang="en">Compiler data from a SCIP indexer. Run <code>shrews scip</code> after you install the indexer for Go, TypeScript, Python, Rust or C/C++.</span><span lang="zh">来自 SCIP 索引器的编译器数据。先装好 Go、TypeScript、Python、Rust 或 C/C++ 的索引器，再运行 <code>shrews scip</code>。</span></dd>
+<dt>[syntax]</dt><dd><span lang="en">The same name in the syntax tree. It can be a different symbol.</span><span lang="zh">语法树里的同名项。它可能是另一个符号。</span></dd>
+<dt>[text]</dt><dd><span lang="en">A text match only.</span><span lang="zh">只是文本匹配。</span></dd>
+</dl>
+</div>
+</div>
+</div>
+</section>
+
+<section id="tutorials">
+<div>
+<h2><span lang="en">Tutorials: the screen</span><span lang="zh">教程：界面</span></h2>
+<p lang="en"><code>shrews tui</code> shows everything in the terminal. These are recordings of real screens in the Godot repository. We shortened the waits.</p><p lang="zh"><code>shrews tui</code> 在终端里显示一切。下面都是在 Godot 仓库里录的真实画面，等待时间缩短了。</p>
+<div class="tut" id="tui-progress"><div><h3><span lang="en">Watch the first index</span><span lang="zh">看第一次建索引</span></h3>
+<p lang="en">Go to your repository and run <code>shrews tui</code>. Each phase has a line with the files, the speed and the time left. Press nothing: the numbers come when the index is ready.</p><p lang="zh">进入你的仓库，运行 <code>shrews tui</code>。每个阶段一行，显示文件数、速度和剩余时间。什么都不用按：索引好了，数字就会出现。</p><p lang="en">The first run writes <code>.shrews/config.yaml</code>. Git does not see the folder <code>.shrews/</code>, so you do not have to change your <code>.gitignore</code>.</p><p lang="zh">第一次运行会写好 <code>.shrews/config.yaml</code>。Git 看不到 <code>.shrews/</code> 文件夹，所以不用改 <code>.gitignore</code>。</p></div>
+<div class="term tui" data-s="progress"><div><span>~/godot</span><kbd hidden></kbd><button type="button" aria-label="Pause or play / 暂停或播放"></button></div><pre role="img" aria-label="Screen: the index of Godot, 14,476 files, phase by phase"></pre></div></div>
+<div class="tut" id="tui-index"><div><h3><span lang="en">Page Index: what is ready?</span><span lang="zh">Index 页：什么准备好了？</span></h3>
+<ol lang="en"><li><b>✓ index</b> and <b>✓ graph</b> mean that you can ask questions and open the graph.</li><li><b>✗</b> names the folders that are left out. <b>!</b> tells that some files are too large.</li><li><kbd>↓</kbd> <kbd>↑</kbd> show more: languages, kinds of definitions, sizes and parse failures.</li></ol><ol lang="zh"><li><b>✓ index</b> 和 <b>✓ graph</b> 表示可以提问，也可以看图。</li><li><b>✗</b> 列出没有索引的文件夹。<b>!</b> 表示有些文件太大。</li><li>按 <kbd>↓</kbd> <kbd>↑</kbd> 看更多：语言、定义的种类、大小和解析失败。</li></ol></div>
+<div class="term tui" data-s="index"><div><span>~/godot</span><kbd hidden></kbd><button type="button" aria-label="Pause or play / 暂停或播放"></button></div><pre role="img" aria-label="Screen: the page Index with the numbers of the repository"></pre></div></div>
+<div class="tut" id="tui-graph"><div><h3><span lang="en">Page Graph: which folder uses which?</span><span lang="zh">Graph 页：哪个文件夹用了哪个？</span></h3>
+<ol lang="en"><li>Press <kbd>tab</kbd> to go to the next page.</li><li>Each folder shows how many uses go to it, then the folders that it uses. The number on the arrow counts the uses.</li><li><code>╌╌</code> comes from the syntax tree, <code>──</code> is compiler data from <code>shrews scip</code>.</li></ol><ol lang="zh"><li>按 <kbd>tab</kbd> 到下一页。</li><li>每个文件夹先显示被用了多少次，再列出它用了谁。箭头上的数字是使用次数。</li><li><code>╌╌</code> 来自语法树，<code>──</code> 是 <code>shrews scip</code> 的编译器数据。</li></ol></div>
+<div class="term tui" data-s="graph"><div><span>~/godot</span><kbd hidden></kbd><button type="button" aria-label="Pause or play / 暂停或播放"></button></div><pre role="img" aria-label="Screen: the page Graph, a list of folders with arrows"></pre></div></div>
+<div class="tut" id="tui-folders"><div><h3><span lang="en">Page Folders: put folders in or leave them out</span><span lang="zh">Folders 页：选择要索引的文件夹</span></h3>
+<ol lang="en"><li><kbd>↓</kbd> <kbd>↑</kbd> move. <kbd>→</kbd> opens a folder, <kbd>←</kbd> closes it.</li><li><kbd>space</kbd> changes ✓ to ✗ and back. Here it leaves out <code>doc</code>.</li><li><kbd>r</kbd> updates the index. 840 files go away, and the repository itself does not change.</li></ol><ol lang="zh"><li><kbd>↓</kbd> <kbd>↑</kbd> 移动。<kbd>→</kbd> 打开文件夹，<kbd>←</kbd> 关闭。</li><li><kbd>space</kbd>（空格）在 ✓ 和 ✗ 之间切换。这里去掉了 <code>doc</code>。</li><li><kbd>r</kbd> 更新索引。840 个文件离开索引，仓库本身不变。</li></ol><p lang="en">Shrews saves your choice in <code>.shrews/config.yaml</code> and keeps your comments there.</p><p lang="zh">选择保存在 <code>.shrews/config.yaml</code>，你写的注释也会保留。</p></div>
+<div class="term tui" data-s="folders"><div><span>~/godot</span><kbd hidden></kbd><button type="button" aria-label="Pause or play / 暂停或播放"></button></div><pre role="img" aria-label="Screen: the page Folders; doc changes from in to out, then the index updates"></pre></div></div>
+<div class="tut" id="tui-update"><div><h3><span lang="en">Update after an edit</span><span lang="zh">改代码后更新</span></h3>
+<p lang="en">Change a file in your editor, then press <kbd>r</kbd>. Shrews parses only the files that changed: here one file, <code>main.cpp</code>. The phase text makes the text index new, so that the next searches are fast.</p><p lang="zh">在编辑器里改文件，然后按 <kbd>r</kbd>。Shrews 只重新解析改过的文件：这里只有 <code>main.cpp</code> 一个。text 阶段会重建文本索引，让之后的搜索更快。</p><p lang="en">You do not need this before a question: each command looks for changes first.</p><p lang="zh">提问之前不需要按：每个命令都会先检查改动。</p></div>
+<div class="term tui" data-s="update"><div><span>~/godot</span><kbd hidden></kbd><button type="button" aria-label="Pause or play / 暂停或播放"></button></div><pre role="img" aria-label="Screen: one changed file goes into the index"></pre></div></div>
+<div class="tut" id="tui-browser"><div><h3><span lang="en">The full graph in your browser</span><span lang="zh">在浏览器里看完整的图</span></h3>
+<p lang="en">Press <kbd>g</kbd>. Shrews starts a small server on your own computer and opens the page. Click a point to see what it uses and what uses it. <kbd>q</kbd> quits and stops the server.</p><p lang="zh">按 <kbd>g</kbd>。Shrews 在你自己的电脑上启动一个小服务，并打开网页。点一个点，就能看到它用了谁、谁用了它。<kbd>q</kbd> 退出，服务也会停。</p><p lang="en">Below is this page for the source code of Shrews. Try it, or <a href="demo.html">open it in full size</a>.</p><p lang="zh">下面就是这个页面，内容是 Shrews 自己的源码。可以直接试，也可以<a href="demo.html">全屏打开</a>。</p></div>
+<div class="term tui" data-s="browser"><div><span>~/godot</span><kbd hidden></kbd><button type="button" aria-label="Pause or play / 暂停或播放"></button></div><pre role="img" aria-label="Screen: the address of the graph page appears"></pre></div></div>
+<iframe src="demo.html" loading="lazy" title="The graph of Shrews / Shrews 的关系图"></iframe>
+</div>
+</section>
+
+<section id="tut-ask">
+<div>
+<h2><span lang="en">Tutorials: ask</span><span lang="zh">教程：提问</span></h2>
+<div class="tut"><div><h3><span lang="en">Find code when you do not know the name</span><span lang="zh">不知道名字时找代码</span></h3>
+<p lang="en">Describe it with words that can be in the code or its comments. <code>-n 4</code> limits the results; it works for all questions.</p><p lang="zh">用代码或注释里可能有的单词来描述。<code>-n 4</code> 限制结果数量，所有提问都能用。</p></div>
+<pre>$ shrews find lock index process -n 4
+internal/core/store.go:175-204 func (x *Index) lock(ctx context.Context, wait bool) (unlock func(), err error)
+internal/core/progress.go:178-194 func (x *Index) Running(ctx context.Context) string
+internal/core/progress.go:34-41 type State struct
+internal/core/progress.go:128-140 func (p *progress) stop(err error)</pre></div>
+<div class="tut"><div><h3><span lang="en">Read one definition, not the full file</span><span lang="zh">只读一个定义，不读整个文件</span></h3>
+<p lang="en">Give a name, <code>Type.Name</code>, <code>file.go:Name</code> or <code>file.go:42</code>. With a file path you get its outline; the file name is enough when only one file has it. Several names in one call are fine.</p><p lang="zh">可以给名字、<code>Type.Name</code>、<code>file.go:Name</code> 或 <code>file.go:42</code>。给文件路径会得到大纲；如果只有一个文件叫这个名字，写文件名就够了。一次可以给几个名字。</p></div>
+<pre>$ shrews show internal/core/progress.go
+internal/core/progress.go
+  15 const liveEvery = 200 * time.Millisecond
+  16 const saveEvery = time.Second
+  17 const logEvery = 10 * time.Second
+  18 const rateWindow = 30 * time.Second
+  …</pre></div>
+<div class="tut"><div><h3><span lang="en">Who uses it? Ask before you change it</span><span lang="zh">谁在用它？改之前先问</span></h3>
+<p lang="en"><code>refs</code> lists each use with the function around it. <code>calls</code> goes both ways: what it calls, and who calls it.</p><p lang="zh"><code>refs</code> 列出每个使用的地方和所在函数。<code>calls</code> 看两个方向：它调用谁，谁调用它。</p></div>
+<pre>$ shrews calls Folders
+internal/core/config.go:138-158 func (x *Index) Folders() ([]Folder, error)
+calls 5
+  internal/core/config.go:131 Folder [exact]
+  internal/core/scope.go:231 Index.newLister [exact]
+  internal/core/scope.go:375 lister.skipDir [exact]
+  internal/core/scope.go:387 lister.inScope [exact]
+  internal/core/store.go:75 Index [exact]
+called by 3
+  cmd/shrews/folders.go:41 toggle [exact]
+  cmd/shrews/home.go:137 home.load [exact]
+  internal/core/config_test.go:65 TestSetFolder [exact]</pre></div>
+<div class="tut"><div><h3><span lang="en">When a name is not certain</span><span lang="zh">名字不确定的时候</span></h3>
+<p lang="en">Without compiler data, <code>refs</code> cannot see the type before the dot. A line with <code>!</code> tells you how many definitions share the name. Run <code>shrews scip</code> for the exact uses.</p><p lang="zh">没有编译器数据时，<code>refs</code> 看不出点号前面的类型。带 <code>!</code> 的那一行告诉你有几个定义同名。想要精确结果，就运行 <code>shrews scip</code>。</p></div>
+<pre>$ shrews refs Index.Close
+def internal/core/store.go:237-241 func (x *Index) Close() error
+47 uses in 17 files [syntax]
+! 3 definitions have the name Close; the type is not checked. Exact: shrews scip
+…</pre></div>
+<div class="tut"><div><h3><span lang="en">Search text, also in Markdown and HTML</span><span lang="zh">搜索文本，也包括 Markdown 和 HTML</span></h3>
+<p lang="en"><code>s</code> takes text or a regular expression. Filters: <code>file:PATH</code>, <code>-file:PATH</code>, <code>lang:go</code>, <code>case:yes</code>, and quotes for an exact phrase.</p><p lang="zh"><code>s</code> 接受文本或正则。过滤：<code>file:路径</code>、<code>-file:路径</code>、<code>lang:go</code>、<code>case:yes</code>，引号表示完整短语。</p></div>
+<pre>shrews s 'func.*Open lang:go'
+shrews s '"never older" file:README.md'
+shrews s 'TODO -file:third_party case:yes' </pre></div>
+<div class="tut" id="merge"><div><h3><span lang="en">Before you merge: what breaks?</span><span lang="zh">合并之前：会弄坏什么？</span></h3>
+<p lang="en">Git shows only text conflicts. <code>shrews merge</code> also shows functions that both sides changed, and changed functions that the other side uses. Here <code>login.go</code> and <code>order.go</code> merge without a conflict, and then they do not compile.</p><p lang="zh">Git 只显示文字冲突。<code>shrews merge</code> 还会显示两边都改过的函数，以及一边改了、另一边还在用的函数。这里 <code>login.go</code> 和 <code>order.go</code> 合并时没有冲突，但合并后编译不过。</p><p lang="en">Without a name, it takes the base branch. For a different one: <code>shrews merge origin/release</code>.</p><p lang="zh">不写名字就用上级分支。要看别的分支：<code>shrews merge origin/release</code>。</p></div>
+<pre>$ shrews merge
+merge main into the current branch: 1 commits, 2 files changed there, 3 here, since 53f8888714
+files with a text conflict: 1 (only committed changes)
+  price.go
+changed on both sides: 1
+  price.go:3 Price | there: func Price(n int) int -&gt; func Price(n, tax int) int
+changed there, used in files that you changed [syntax]: 1
+  price.go:3 Price: func Price(n int) int -&gt; func Price(n, tax int) int
+    used at login.go:3 price.go:5
+changed here, used in files that they changed [syntax]: 1
+  mail.go:3 Send: func Send(to string) -&gt; func Send(to, subject string)
+    used at order.go:3</pre></div>
+<div class="tut" id="branches"><div><h3><span lang="en">Ask about another branch</span><span lang="zh">问另一个分支的代码</span></h3>
+<p lang="en"><code>-in</code> answers as if you were on that branch. It works for <code>show</code>, <code>s</code>, <code>find</code>, <code>refs</code>, <code>calls</code> and <code>graph</code>. You do not change the branch. The answer is <code>[exact]</code> only for files that are the same on both branches.</p><p lang="zh"><code>-in</code> 的回答就像你在那个分支上一样。<code>show</code>、<code>s</code>、<code>find</code>、<code>refs</code>、<code>calls</code> 和 <code>graph</code> 都能用。你不用切换分支。只有两个分支上相同的文件，回答才是 <code>[exact]</code>。</p>
+<ul lang="en"><li>On <code>main</code>: 1 index.</li><li>On a branch of <code>main</code>: 2, yours and <code>main</code>.</li><li>On a branch of a different branch: 3, yours, the base and <code>main</code>.</li></ul><ul lang="zh"><li>在 <code>main</code> 上：1 份索引。</li><li>在 <code>main</code> 的分支上：2 份，你的和 <code>main</code>。</li><li>在别的分支的分支上：3 份，你的、上级分支和 <code>main</code>。</li></ul>
+<p lang="en">The other indexes hold only the files that differ, so they are small. Git does not store the base branch, so Shrews looks for the closest one (Git 2.41 or later). You can set it.</p><p lang="zh">其他索引只存不同的文件，所以很小。Git 不记录上级分支，所以 Shrews 会找最近的那个（需要 Git 2.41 或更新）。你也可以自己设置。</p></div>
+<pre>shrews show Store.Open -in main
+shrews refs Close -in origin/release
+git config branch.login.gh-merge-base develop</pre></div>
+<div class="tut" id="all-branches"><div><h3><span lang="en">Index all local branches</span><span lang="zh">索引所有本地分支</span></h3>
+<p><span lang="en"><code>shrews index -branches</code> also indexes each local branch that is not merged into <code>main</code>: only the files that differ. Run it in the main folder of the repository. The choice stays until <code>-branches=false</code>.</span><span lang="zh"><code>shrews index -branches</code> 还会索引每个没有合并进 <code>main</code> 的本地分支：只处理不同的文件。在仓库的主文件夹里运行。这个选择会保留，直到你用 <code>-branches=false</code>。</span></p>
+<ul><li><span lang="en">After a squash merge, Git does not know that a branch is merged. Delete that branch.</span><span lang="zh">squash 合并之后，Git 不知道这个分支已经合并。请删掉那个分支。</span></li><li><span lang="en">If more than 20,000 files differ, <code>shrews index</code> does not index the branch. The first question with <code>-in</code> does it.</span><span lang="zh">如果有超过 20,000 个文件不同，<code>shrews index</code> 不会索引这个分支。第一次用 <code>-in</code> 提问时才会。</span></li></ul></div>
+<pre>shrews index -branches         <span lang="en"># the choice stays</span><span lang="zh"># 选择会保留</span>
+shrews index -branches=false   <span lang="en"># the end of it</span><span lang="zh"># 结束</span></pre></div>
+<div class="tut" id="worktrees"><div><h3><span lang="en">Many worktrees, one index</span><span lang="zh">很多 worktree，一份索引</span></h3>
+<p><span lang="en">After <code>shrews index -branches</code> in the main folder, each <code>git worktree</code> uses the index of the main folder. Shrews adds only the files that differ there, also those that are not committed. All questions, the graph and the screen work as usual, and the worktree gets no <code>.shrews/</code> folder. This is for people who run several agents at the same time.</span><span lang="zh">在主文件夹里运行 <code>shrews index -branches</code> 之后，每个 <code>git worktree</code> 都用主文件夹的索引。Shrews 只加上那里不同的文件，没提交的也算。所有提问、关系图和界面都照常能用，worktree 里不会多出 <code>.shrews/</code> 文件夹。同时跑几个 agent 的人会用得上。</span></p>
+<ul><li><span lang="en">A question in a worktree also looks for changes in the main folder, so it takes about two times as long: 0.6 s and not 0.3 s in this example.</span><span lang="zh">在 worktree 里提问，还要检查主文件夹的改动，所以时间大约是两倍：这个例子里是 0.6 秒，而不是 0.3 秒。</span></li><li><span lang="en">A worktree that already has an index keeps it. To share, run <code>shrews clean</code> in the worktree.</span><span lang="zh">已经有索引的 worktree 会继续用自己的。想共用，就在那个 worktree 里运行 <code>shrews clean</code>。</span></li><li><span lang="en"><code>shrews scip</code>, <code>-only</code>, <code>-exclude</code> and <code>-add</code> are for the main folder, and are valid for all its worktrees.</span><span lang="zh"><code>shrews scip</code>、<code>-only</code>、<code>-exclude</code> 和 <code>-add</code> 在主文件夹里用，对它的所有 worktree 都有效。</span></li><li><span lang="en"><code>shrews clean</code> in the main folder also ends the choice.</span><span lang="zh">在主文件夹里运行 <code>shrews clean</code>，这个选择也会结束。</span></li><li><span lang="en">A bare repository has no main folder, so its worktrees cannot share.</span><span lang="zh">bare 仓库没有主文件夹，所以它的 worktree 不能共用。</span></li></ul></div>
+<div><pre>shrews index -branches
+git worktree add ../fix-login
+cd ../fix-login
+shrews refs Close</pre>
+<div class="scroll gap"><table><thead><tr><th class="name"><span lang="en">31,678 files (417 MB), 1,000 differ</span><span lang="zh">31,678 个文件（417 MB），1,000 个不同</span></th><th class="n"><span lang="en">Space</span><span lang="zh">空间</span></th><th class="n"><span lang="en">First question</span><span lang="zh">第一次提问</span></th></tr></thead><tbody><tr><td class="name"><span lang="en">an index of its own</span><span lang="zh">自己的一份索引</span></td><td class="n">1.2 GB</td><td class="n"><span lang="en">12 s</span><span lang="zh">12 秒</span></td></tr><tr class="me"><td class="name"><span lang="en">the shared index</span><span lang="zh">共用索引</span></td><td class="n">43 MB</td><td class="n"><span lang="en">1.2 s</span><span lang="zh">1.2 秒</span></td></tr></tbody></table></div></div></div>
+</div>
+</section>
+
+<section id="tut-control">
+<div>
+<h2><span lang="en">Tutorials: control the index</span><span lang="zh">教程：管理索引</span></h2>
+<div class="tut"><div><h3><span lang="en">Make the first index</span><span lang="zh">建立第一个索引</span></h3>
+<p lang="en"><code>shrews</code> makes or updates the index, tells you what to do next, and ends. The progress uses one line, which goes away.</p><p lang="zh"><code>shrews</code> 建立或更新索引，告诉你下一步做什么，然后结束。进度只占一行，做完就消失。</p></div>
+<pre>$ shrews
+✓ Ready  31 files, 53ms
+
+  Ask      shrews find WORDS
+  Explore  shrews tui         graph, source, folders and numbers
+  Agents   shrews agents -install     for Claude Code and Codex
+
+! Uses are matched by name. For compiler data: shrews scip</pre></div>
+<div class="tut"><div><h3><span lang="en">Index without a screen: scripts, CI and logs</span><span lang="zh">没有界面时建索引：脚本、CI 和日志</span></h3>
+<p lang="en"><code>shrews index</code> writes progress to stderr. On a terminal one line changes in place. In a log you get full lines, and a new one each 10 seconds in a long phase.</p><p lang="zh"><code>shrews index</code> 把进度写到 stderr。在终端里只更新一行；在日志里是完整的行，长阶段每 10 秒一行。</p></div>
+<pre>$ shrews index 2&gt;index.log
+shrews: [1/5] list: done in 0s
+shrews: [2/5] parse: started
+shrews: [2/5] parse: 12591/12591 files (100%), 1242 files/s, 10s
+shrews: [2/5] parse: done in 10s</pre></div>
+<div class="tut"><div><h3><span lang="en">Look at an index that runs in another terminal</span><span lang="zh">查看另一个终端里正在建的索引</span></h3>
+<p lang="en"><code>shrews status</code> answers at once. It also tells you if that process died. <code>shrews status -skipped</code> lists the files that are too large.</p><p lang="zh"><code>shrews status</code> 马上回答，不用等。那个进程死了，它也会告诉你。<code>shrews status -skipped</code> 列出太大的文件。</p></div>
+<pre>$ shrews status
+index running (process 77970): [2/5] parse: 8230/14427 files (57%), 3523 files/s, 2s; last update 0s ago
+
+$ shrews status -skipped
+18 files are larger than max-size (2 MB)
+doc/translations/ca.po (7.725 MB)
+doc/translations/es.po (7.362 MB)
+…</pre></div>
+<div class="tut"><div><h3><span lang="en">Choose folders for you: config.yaml</span><span lang="zh">为自己选文件夹：config.yaml</span></h3>
+<p lang="en">The first run writes this file. Git does not see it. Patterns have the format of <code>.gitignore</code>, and the last one that matches decides. Folders that start with a dot are left out, but not <code>.github</code>.</p><p lang="zh">第一次运行会写好这个文件，Git 看不到它。格式和 <code>.gitignore</code> 一样，最后匹配的一条算数。点开头的文件夹默认不索引，<code>.github</code> 除外。</p><p lang="en">After an edit, run <code>shrews index</code>. The page Folders changes the same file.</p><p lang="zh">改完后运行 <code>shrews index</code>。Folders 页改的也是这个文件。</p></div>
+<pre># .shrews/config.yaml
+include: []        # only these folders; empty = all
+exclude:
+  - .*/            # folders that start with a dot
+  - "!.github/"    # but keep the workflows
+  - graphify-out/  # output of other code tools
+max-size: 2MB</pre></div>
+<div class="tut"><div><h3><span lang="en">Choose folders for the team, or for one time</span><span lang="zh">为全队选，或者用参数选</span></h3>
+<p lang="en">Shrews skips what <code>.gitignore</code> ignores, with or without Git; only <code>-add</code> is stronger. Commit a <code>.shrewsrc</code> file for the full team. Flags are for you, and the last choice stays until <code>-all</code>. While the index is partial, empty answers say so.</p><p lang="zh"><code>.gitignore</code> 忽略的，Shrews 会跳过，没有 Git 的文件夹也一样；只有 <code>-add</code> 比它优先。把 <code>.shrewsrc</code> 提交进仓库，全队都用。参数只对你有效，选择会一直保留，直到你用 <code>-all</code>。索引不完整时，空答案会提醒你。</p></div>
+<pre># .shrewsrc
+include src/
+exclude *.gen.go
+max-size 5MB
+
+shrews index -only scene -only core
+shrews index -exclude third_party -exclude '*.pb.go'
+shrews index -only .vscode   # a dot folder, if you want it
+shrews index -all            # forget the flags</pre></div>
+<div class="tut"><div><h3><span lang="en">Read an installed package</span><span lang="zh">看一个装好的包</span></h3>
+<p lang="en"><code>node_modules/</code>, <code>.venv/</code> and <code>__pycache__/</code> are never in the index by default. <code>-add</code> puts one folder or file in, also when Git ignores it, and keeps the rest of the index. It stays until <code>-all</code>. If the folder is in Git and you always want it, write <code>"!node_modules/"</code> under <code>exclude</code> in <code>config.yaml</code>.</p><p lang="zh"><code>node_modules/</code>、<code>.venv/</code> 和 <code>__pycache__/</code> 默认都不索引。<code>-add</code> 加上一个文件夹或文件，被 Git 忽略也可以，其他索引内容不变。它会一直保留，直到你用 <code>-all</code>。如果 Git 没有忽略这个文件夹，而你总是需要它，就在 <code>config.yaml</code> 的 <code>exclude</code> 里写 <code>"!node_modules/"</code>。</p></div>
+<pre>shrews index -add node_modules/react
+shrews index -add node_modules/vue   # one more
+shrews index -all                    # forget them</pre></div>
+<div class="tut"><div><h3><span lang="en">Delete the index and the graph</span><span lang="zh">删除索引和图</span></h3>
+<p lang="en"><code>clean</code> deletes all index and graph data of this repository. Your source code and your <code>config.yaml</code> stay. The next question makes a new index.</p><p lang="zh"><code>clean</code> 删除这个仓库的全部索引和图数据。源码和 <code>config.yaml</code> 都会保留。下次提问会重新建索引。</p></div>
+<pre>$ shrews clean
+deleted /home/me/godot/.shrews</pre></div>
+<div class="tut"><div><h3><span lang="en">Help us: measure Shrews on your repository</span><span lang="zh">帮助我们：在你的仓库上测量 Shrews</span></h3>
+<p lang="en"><code>shrews report -bench</code> works for about one minute and longer on a very large repository. It is made for private code: counts are powers of ten, other numbers have one digit, and there is no name, path or unknown file type. Nothing is sent. Read the file, then put it in an <a href="https://github.com/kkuzar/Shrews/issues">issue</a>.</p><p lang="zh"><code>shrews report -bench</code> 大约要一分钟，很大的仓库会更久。它适合私有代码：数量只写 10 的几次方，其他数字只留一位，没有名字、路径和不认识的文件类型。什么都不会上传。先自己看一遍文件，再贴到 <a href="https://github.com/kkuzar/Shrews/issues">issue</a> 里。</p></div>
+<pre>$ shrews report -bench &gt;&gt; shrews.txt
+
+repository    10^5 files, 10^6 definitions, 10^7 references
+index         database ~4 GB, text ~6 GB, SCIP no
+…
+check for changed files ~30 s
+  command      p50      p95
+     show    ~5 ms  ~400 ms
+     refs   ~40 ms     ~2 s
+…
+calls that fit several definitions 80%
+memory ~2 GB</pre></div>
+<h2 id="tut-exact"><span lang="en">Tutorials: exact answers and graphs</span><span lang="zh">教程：精确答案和图</span></h2>
+<div class="tut"><div><h3><span lang="en">Get exact answers from the compiler</span><span lang="zh">用编译器数据得到精确答案</span></h3>
+<p lang="en">Install the indexer for your language, then run <code>shrews scip</code>. The label changes from <code>[syntax]</code> to <code>[exact]</code>. The indexers for TypeScript, Python, Rust and C/C++ are in the <a href="https://github.com/kkuzar/Shrews#exact-answers">README</a>.</p><p lang="zh">先装你的语言的索引器，再运行 <code>shrews scip</code>。标签会从 <code>[syntax]</code> 变成 <code>[exact]</code>。TypeScript、Python、Rust 和 C/C++ 的索引器见 <a href="https://github.com/kkuzar/Shrews#exact-answers">README</a>。</p></div>
+<pre>$ go install github.com/scip-code/scip-go/cmd/scip-go@latest
+$ shrews scip
+shrews: scip-go: running for 24 files
+shrews: SCIP: 23 files, 1279 symbols, 0 stale or unknown files skipped</pre></div>
+<div class="tut"><div><h3><span lang="en">Share the graph</span><span lang="zh">分享关系图</span></h3>
+<p lang="en"><code>-html</code> writes one page that you can send. A name puts the graph around one symbol. <code>-json</code> writes the data for your own tools.</p><p lang="zh"><code>-html</code> 写成一个网页文件，可以发给别人。给一个名字，图就以它为中心。<code>-json</code> 输出数据，给你自己的工具用。</p></div>
+<pre>shrews graph                          # open it in the browser
+shrews graph Index.Update -depth 2    # around one symbol
+shrews graph -level file -html g.html # one page to share
+shrews graph -in main                  # a different branch
+shrews graph -json &gt; graph.json
+shrews graph -new                     # large repository: make the map again</pre></div>
+</div>
+</section>
+
+<section id="reference">
+<div>
+<h2><span lang="en">Reference: settings and formats</span><span lang="zh">参考：配置和格式</span></h2>
+<p lang="en">You do not need any setting to start. When you want a different index, change one of these files.</p><p lang="zh">开始使用不需要任何配置。想改变索引的内容，就改下面的文件。</p>
+<div class="two">
+<div>
+<h3><span lang="en">.shrews/config.yaml: your settings</span><span lang="zh">.shrews/config.yaml：你自己的配置</span></h3>
+<p lang="en">The first run writes it with the default values. Git does not see it. There are three keys, and all are optional. A key that Shrews does not know is an error, so a typing mistake is never silent.</p><p lang="zh">第一次运行会写好它，里面是默认值，Git 看不到。只有三个字段，都可以省略。不认识的字段会报错，所以写错字一定会被发现。</p>
+</div>
+<pre>include: []        # only these; empty = all files
+exclude:
+  - .*/            # folders that start with a dot
+  - "!.github/"    # but keep this one
+  - graphify-out/
+  - repomix-output.*
+  - index.scip
+  - cscope.out
+  - cscope.*.out
+  - GTAGS
+  - GRTAGS
+  - GPATH
+  - TAGS
+max-size: 2MB</pre>
+</div>
+<div class="scroll"><table><thead><tr><th class="name"><span lang="en">Key</span><span lang="zh">字段</span></th><th><span lang="en">Type</span><span lang="zh">类型</span></th><th><span lang="en">Without it</span><span lang="zh">省略时</span></th><th><span lang="en">Meaning</span><span lang="zh">含义</span></th></tr></thead><tbody><tr><td class="name"><code>include</code></td><td><span lang="en">list of patterns</span><span lang="zh">模式的列表</span></td><td><span lang="en">all files</span><span lang="zh">所有文件</span></td><td><span lang="en">Only these files and folders are in the index.</span><span lang="zh">只索引这些文件和文件夹。</span></td></tr><tr><td class="name"><code>exclude</code></td><td><span lang="en">list of patterns</span><span lang="zh">模式的列表</span></td><td><span lang="en">only installed packages are left out</span><span lang="zh">只排除装好的包</span></td><td><span lang="en">These are not in the index. A pattern with <code>!</code> brings something back.</span><span lang="zh">这些不索引。<code>!</code> 开头的模式把内容加回来。</span></td></tr><tr><td class="name"><code>max-size</code></td><td><span lang="en">a number, with or without <code>MB</code></span><span lang="zh">数字，可以带 <code>MB</code></span></td><td>2MB</td><td><span lang="en">Larger files are not in the index. <code>5MB</code>, <code>5</code> and <code>0.5MB</code> are correct; <code>2GB</code> is an error.</span><span lang="zh">更大的文件不索引。<code>5MB</code>、<code>5</code>、<code>0.5MB</code> 都对；<code>2GB</code> 会报错。</span></td></tr></tbody></table></div>
+<p lang="en">Without the file, the default above is valid. If you delete only the list <code>exclude</code>, dot folders are in the index too.</p><p lang="zh">没有这个文件时，用上面的默认值。如果只删掉 <code>exclude</code>，点开头的文件夹也会被索引。</p><h3><span lang="en">Patterns</span><span lang="zh">模式怎么写</span></h3>
+<p lang="en">They have the format of <code>.gitignore</code>. The last pattern in the list that matches decides.</p><p lang="zh">格式和 <code>.gitignore</code> 一样。列表里最后一个匹配的模式算数。</p><div class="scroll"><table><thead><tr><th class="name"><span lang="en">Pattern</span><span lang="zh">模式</span></th><th><span lang="en">It matches</span><span lang="zh">匹配什么</span></th></tr></thead><tbody><tr><td class="name"><code>docs/</code></td><td><span lang="en">each folder with the name <code>docs</code>, at every level</span><span lang="zh">任何一层名叫 <code>docs</code> 的文件夹</span></td></tr><tr><td class="name"><code>/docs/</code></td><td><span lang="en">only the folder <code>docs</code> in the root</span><span lang="zh">只有根目录下的 <code>docs</code></span></td></tr><tr><td class="name"><code>*.gen.go</code></td><td><span lang="en">these files in all folders</span><span lang="zh">所有文件夹里的这类文件</span></td></tr><tr><td class="name"><code>src/*.go</code></td><td><span lang="en">files directly in <code>src</code></span><span lang="zh">直接在 <code>src</code> 里的文件</span></td></tr><tr><td class="name"><code>src/**/*.go</code></td><td><span lang="en">files in <code>src</code> and all folders below it</span><span lang="zh"><code>src</code> 和它下面所有文件夹里的文件</span></td></tr><tr><td class="name"><code>"!.github/"</code></td><td><span lang="en">an exception. In YAML, put quotes around a pattern that starts with <code>!</code> or <code>*</code>.</span><span lang="zh">例外。在 YAML 里，<code>!</code> 或 <code>*</code> 开头的模式要加引号。</span></td></tr></tbody></table></div>
+<p lang="en">To keep one file of a folder, write <code>src/*</code> and then <code>"!src/a.go"</code>. After <code>src/</code> an exception below it has no effect, as in Git.</p><p lang="zh">只想保留文件夹里的一个文件，就写 <code>src/*</code>，再写 <code>"!src/a.go"</code>。如果写 <code>src/</code>，里面的例外不起作用，和 Git 一样。</p><div class="two">
+<div>
+<h3><span lang="en">.shrewsrc: settings for the team</span><span lang="zh">.shrewsrc：全队的配置</span></h3>
+<p lang="en">Put it in the root of the repository and commit it. Each line has one word and one value. This is not YAML. Lines with <code>#</code> are comments.</p><p lang="zh">放在仓库根目录并提交。每行一个关键词和一个值。它不是 YAML。<code>#</code> 开头的行是注释。</p>
+</div>
+<pre>include src/
+include docs/
+exclude *.gen.go
+max-size 5MB</pre>
+</div>
+<h3><span lang="en">Which setting wins?</span><span lang="zh">哪个配置优先？</span></h3>
+<div class="scroll"><table><thead><tr><th class="name"><span lang="en">Setting</span><span lang="zh">配置</span></th><th><span lang="en">For whom</span><span lang="zh">对谁有效</span></th><th><span lang="en">Rule</span><span lang="zh">规则</span></th></tr></thead><tbody><tr><td class="name"><code>.gitignore</code></td><td><span lang="en">all</span><span lang="zh">所有人</span></td><td><span lang="en">A file that it ignores is not in the index. Only <code>-add</code> is stronger.</span><span lang="zh">它忽略的文件不索引。只有 <code>-add</code> 比它优先。</span></td></tr><tr><td class="name"><span lang="en">built in</span><span lang="zh">内置规则</span></td><td><span lang="en">all</span><span lang="zh">所有人</span></td><td><span lang="en"><code>node_modules/</code>, <code>.venv/</code> and <code>__pycache__/</code> are left out. <code>"!node_modules/"</code> in <code>config.yaml</code>, <code>-only</code> or <code>-add</code> brings one back.</span><span lang="zh">不索引 <code>node_modules/</code>、<code>.venv/</code> 和 <code>__pycache__/</code>。用 <code>config.yaml</code> 里的 <code>"!node_modules/"</code>、<code>-only</code> 或 <code>-add</code> 可以加回来。</span></td></tr><tr><td class="name"><code>.shrewsrc</code></td><td><span lang="en">the team</span><span lang="zh">全队</span></td><td><span lang="en">A file must pass it. Its <code>max-size</code> is stronger than yours.</span><span lang="zh">文件必须通过它。它的 <code>max-size</code> 比你的优先。</span></td></tr><tr><td class="name"><code>.shrews/config.yaml</code></td><td><span lang="en">you</span><span lang="zh">你</span></td><td><span lang="en">A file must pass it too. It can make the index smaller, but not larger than the team file.</span><span lang="zh">文件也必须通过它。它可以让索引更小，不能比团队文件更大。</span></td></tr><tr><td class="name"><code>-only</code> <code>-exclude</code></td><td><span lang="en">you, until <code>-all</code></span><span lang="zh">你，直到用 <code>-all</code></span></td><td><span lang="en">A file must pass the flags too.</span><span lang="zh">文件也必须通过这些参数。</span></td></tr><tr><td class="name"><code>-add</code></td><td><span lang="en">you, until <code>-all</code></span><span lang="zh">你，直到用 <code>-all</code></span></td><td><span lang="en">This folder or file is in the index too. Only the <code>exclude</code> lines of <code>.shrewsrc</code>, <code>-exclude</code>, <code>max-size</code> and a <code>.gitignore</code> inside the folder still count.</span><span lang="zh">这个文件夹或文件也会索引。只有 <code>.shrewsrc</code> 的 <code>exclude</code>、<code>-exclude</code>、<code>max-size</code> 和文件夹里面的 <code>.gitignore</code> 仍然有效。</span></td></tr></tbody></table></div>
+<p lang="en">One exception: when <code>.shrewsrc</code>, <code>include</code> or <code>-only</code> names a dot folder such as <code>.vscode</code>, the default rule <code>.*/</code> does not stop it. After a change of a file, run <code>shrews index</code>. <code>shrews status</code> shows the settings that are in use.</p><p lang="zh">一个例外：<code>.shrewsrc</code>、<code>include</code> 或 <code>-only</code> 写明了点开头的文件夹（例如 <code>.vscode</code>），默认规则 <code>.*/</code> 就不会挡住它。改完文件后运行 <code>shrews index</code>。<code>shrews status</code> 显示现在生效的配置。</p><h3><span lang="en">Files in .shrews/</span><span lang="zh">.shrews/ 里的文件</span></h3>
+<div class="scroll"><table><thead><tr><th class="name"><span lang="en">File</span><span lang="zh">文件</span></th><th><span lang="en">Content</span><span lang="zh">内容</span></th><th><span lang="en">After <code>shrews clean</code></span><span lang="zh"><code>shrews clean</code> 之后</span></th></tr></thead><tbody><tr><td class="name"><code>config.yaml</code></td><td><span lang="en">your settings</span><span lang="zh">你的配置</span></td><td><span lang="en">stays</span><span lang="zh">保留</span></td></tr><tr><td class="name"><code>index.db</code></td><td><span lang="en">definitions, uses and calls; the graph comes from here</span><span lang="zh">定义、引用和调用；图也从这里来</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>branches/</code></td><td><span lang="en">the files of the other branches and worktrees that differ, with their index</span><span lang="zh">其他分支和 worktree 里不同的文件，和它们的索引</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>words-*.db</code></td><td><span lang="en">the words of <code>find</code></span><span lang="zh"><code>find</code> 用的单词</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>zoekt-*/</code></td><td><span lang="en">the text index</span><span lang="zh">文本索引</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>log.jsonl</code></td><td><span lang="en">speed and hit rates, only numbers; <code>SHREWS_LOG=off</code> stops it</span><span lang="zh">速度和命中率，只有数字；<code>SHREWS_LOG=off</code> 关闭它</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr><tr><td class="name"><code>progress.json</code> <code>lock.db</code></td><td><span lang="en">the progress of an index that runs, and the lock for one writer</span><span lang="zh">正在建的索引的进度，和写入锁</span></td><td><span lang="en">deleted</span><span lang="zh">删除</span></td></tr></tbody></table></div>
+<p lang="en">Only <code>config.yaml</code> is for you to edit. The format of the other files can change in each version.</p><p lang="zh">只有 <code>config.yaml</code> 是给你改的。其他文件的格式每个版本都可能变。</p><div class="two">
+<div>
+<h3><span lang="en">shrews graph -json</span><span lang="zh">shrews graph -json</span></h3>
+<p lang="en">For your own tools. <code>in</code> and <code>out</code> count the connections of a node. In an edge, <code>s</code> uses <code>t</code>, <code>n</code> times, and <code>p</code> tells how far to trust it. <code>truncated</code> = there is more than <code>-limit</code>. <code>old</code> = the map is from before the last change; <code>-new</code> makes it new. <code>part</code> = <code>in</code> and <code>out</code> of this node are not the full numbers.</p><p lang="zh">给你自己的工具用。<code>in</code> 和 <code>out</code> 是节点的连接数。在 edge 里，<code>s</code> 使用了 <code>t</code>，共 <code>n</code> 次，<code>p</code> 表示可信程度。<code>truncated</code> 表示超过了 <code>-limit</code>，没有全部列出。<code>old</code> 表示图是上次改动之前的，<code>-new</code> 会重新做。<code>part</code> 表示这个节点的 <code>in</code> 和 <code>out</code> 不是完整的数字。</p>
+</div>
+<pre>{"root": "Shrews", "level": "symbol",
+ "focus": "Index.SetFolder", "truncated": true,
+ "nodes": [{"id": 822, "name": "compile",
+   "kind": "function", "file": "internal/core/scope.go",
+   "line": 145, "end": 172, "lang": "go", "in": 4, "out": 2}],
+ "edges": [{"s": 675, "t": 822, "n": 1, "p": "exact"}]}</pre>
+</div>
+<div class="two">
+<div>
+<h3><span lang="en">The MCP tool</span><span lang="zh">MCP 工具</span></h3>
+<p lang="en"><code>shrews mcp</code> has one tool, <code>shrews</code>. Its input is one list <code>q</code>; each item is a question as on the command line, and <code>-n N</code> works too. The answer is text. It only reads.</p><p lang="zh"><code>shrews mcp</code> 只有一个工具 <code>shrews</code>。输入是一个列表 <code>q</code>，每一项就是命令行里的一个提问，也可以加 <code>-n N</code>。回答是文本。它只读，不改你的代码。</p>
+</div>
+<pre>{"name": "shrews",
+ "arguments": {"q": ["show Index.Update", "refs Close -n 20"]}}</pre>
+</div>
+<h3><span lang="en">In a script</span><span lang="zh">在脚本里用</span></h3>
+<p lang="en">Answers go to stdout, progress and errors to stderr. Exit code 0 = it worked, also when nothing was found; 1 = an error, such as a mistake in a settings file.</p><p lang="zh">回答写到 stdout，进度和错误写到 stderr。退出码 0 = 成功，找不到结果也是 0；1 = 出错，例如配置文件写错了。</p></div>
+</section>
+
+<section id="results">
+<div>
+<h2><span lang="en">As cheap as Zoekt + SCIP, cheaper than the other two</span><span lang="zh">和 Zoekt + SCIP 一样省，比另外两种更省</span></h2>
+<p lang="en">Claude Sonnet 5.6 answered code questions with four sets of tools, one run at a time. Every set got every answer right, so the difference is only what the answer costs.</p><p lang="zh">让 Claude Sonnet 5.6 用四套工具回答代码问题，每次只跑一个。四套工具全部答对，所以差别只在代价。</p>
+<div class="key"><div><b>132</b><span lang="en">agent runs, all correct</span><span lang="zh">次 agent 运行，全部正确</span></div><div><b>−52%</b><span lang="en">cost against the three tools, on the new repositories</span><span lang="zh">费用，比三件工具（新仓库）</span></div><div><b>−34%</b><span lang="en">cost against ripgrep, on the new repositories</span><span lang="zh">费用，比 ripgrep（新仓库）</span></div><div><b>+10%</b><span lang="en">cost against Zoekt + SCIP, on Linux</span><span lang="zh">费用，比 Zoekt + SCIP（Linux）</span></div></div>
+<h3><span lang="en">FFmpeg, egui and TheAlgorithms/Python: 12 tasks, 2 runs each</span><span lang="zh">FFmpeg、egui、TheAlgorithms/Python：12 题，每题 2 次</span></h3>
+<div class="two"><div class="bars"><h3><span lang="en">Cost of one task</span><span lang="zh">每题费用</span></h3><div class="bar me"><span>Shrews</span><i style="--w:0.479">$0.0141</i></div><div class="bar"><span><span lang="en">Zoekt + SCIP</span><span lang="zh">Zoekt + SCIP</span></span><i style="--w:0.523">$0.0154</i></div><div class="bar"><span>ripgrep</span><i style="--w:0.721">$0.0213</i></div><div class="bar"><span><span lang="en">Three tools*</span><span lang="zh">三件工具*</span></span><i style="--w:1.000">$0.0295</i></div></div><div class="bars"><h3><span lang="en">Tokens that the tools printed</span><span lang="zh">工具输出的 token</span></h3><div class="bar me"><span>Shrews</span><i style="--w:0.209">595</i></div><div class="bar"><span><span lang="en">Zoekt + SCIP</span><span lang="zh">Zoekt + SCIP</span></span><i style="--w:0.240">684</i></div><div class="bar"><span>ripgrep</span><i style="--w:0.511">1,454</i></div><div class="bar"><span><span lang="en">Three tools*</span><span lang="zh">三件工具*</span></span><i style="--w:1.000">2,845</i></div></div></div>
+<h3><span lang="en">Linux, 98,000 files: 12 tasks, 3 runs each, with 5 tasks that edit the code</span><span lang="zh">Linux，98,000 个文件：12 题，每题 3 次，其中 5 题要改代码</span></h3>
+<div class="two"><div class="bars"><h3><span lang="en">Cost of one task</span><span lang="zh">每题费用</span></h3><div class="bar"><span><span lang="en">Zoekt + SCIP</span><span lang="zh">Zoekt + SCIP</span></span><i style="--w:0.794">$0.0300</i></div><div class="bar me"><span>Shrews</span><i style="--w:0.874">$0.0331</i></div><div class="bar"><span><span lang="en">Three tools*</span><span lang="zh">三件工具*</span></span><i style="--w:0.977">$0.0370</i></div><div class="bar"><span>ripgrep</span><i style="--w:1.000">$0.0378</i></div></div><div class="bars"><h3><span lang="en">Tokens that the tools printed</span><span lang="zh">工具输出的 token</span></h3><div class="bar"><span><span lang="en">Zoekt + SCIP</span><span lang="zh">Zoekt + SCIP</span></span><i style="--w:0.505">1,243</i></div><div class="bar me"><span>Shrews</span><i style="--w:0.667">1,642</i></div><div class="bar"><span>ripgrep</span><i style="--w:0.698">1,718</i></div><div class="bar"><span><span lang="en">Three tools*</span><span lang="zh">三件工具*</span></span><i style="--w:1.000">2,462</i></div></div></div>
+<p lang="en" class="note">* semble, codegraph and graphify together. On the new repositories one task took 7.8 s with Shrews and 8.3 to 8.6 s with the others: this is too close to call. The Linux numbers of the other sets come from an earlier test. A mistake in our test script left 18 files of the Linux tasks without SCIP data in Shrews, so its cost there may be too high. We did not compare time there, because the computer was much busier during the Shrews runs (25 s for one task, 14 to 19 s for the others). The gap between Shrews and Zoekt + SCIP is small in both tests.</p><p lang="zh" class="note">* 三件工具 = semble、codegraph、graphify 一起用。新仓库上，Shrews 每题 7.8 秒，其他 8.3 到 8.6 秒，差距太小，不算胜负。Linux 上其他方案的数字来自以前的测试。我们的测试脚本有错：Linux 题目用到的 18 个文件在 Shrews 里没有 SCIP 数据，所以 Shrews 在那里的费用可能偏高。那里不比较时间，因为跑 Shrews 时电脑忙得多（Shrews 每题 25 秒，其他 14 到 19 秒）。两组测试里，Shrews 和 Zoekt + SCIP 的差距都很小。</p>
+<h3><span lang="en">Without an agent: does the tool find it?</span><span lang="zh">不用 agent：工具自己能找到吗？</span></h3>
+<p lang="en">90 functions and 24 questions in plain words on the three new repositories. In brackets: Linux, 40 functions and 20 questions.</p><p lang="zh">三个新仓库上 90 个函数，24 个用普通话语描述的问题。括号内是 Linux：40 个函数，20 个问题。</p>
+<div class="scroll"><table><thead><tr><th class="name"><span lang="en">Tool</span><span lang="zh">工具</span></th><th class="n"><span lang="en">Definition</span><span lang="zh">定义</span></th><th class="n"><span lang="en">Callers</span><span lang="zh">调用者</span></th><th class="n"><span lang="en">Plain words</span><span lang="zh">描述找代码</span></th><th class="n"><span lang="en">Tokens, plain words</span><span lang="zh">token（描述）</span></th></tr></thead><tbody><tr class=me><td class="name">Shrews</td><td class="n">100% (100%)</td><td class="n">98% (97%)</td><td class="n">12/24 (8/20)</td><td class="n">205 (213)</td></tr><tr><td class="name">Zoekt + SCIP</td><td class="n">100% (100%)</td><td class="n">100% (100%)</td><td class="n">1/24 (3/20)</td><td class="n">101 (174)</td></tr><tr><td class="name">semble</td><td class="n">74% (48%)</td><td class="n">–</td><td class="n">15/24 (15/20)</td><td class="n">661 (665)</td></tr><tr><td class="name">codegraph</td><td class="n">98% (80%)</td><td class="n">98% (87%)</td><td class="n">12/24 (8/20)</td><td class="n">5,557 (5,880)</td></tr><tr><td class="name">graphify</td><td class="n">91% (60%)</td><td class="n">92% (68%)</td><td class="n">4/24 (11/20)</td><td class="n">1,383</td></tr><tr><td class="name">ripgrep</td><td class="n">100% (80%)</td><td class="n">100% (100%)</td><td class="n">–</td><td class="n">–</td></tr></tbody></table></div>
+<p lang="en" class="note">The caller truth comes from a text scan, so it counts a call to a different function with the same name. Most of the callers that Shrews misses here are of this kind.</p><p lang="zh" class="note">调用者的标准答案来自文本扫描，所以会把同名的别的函数也算进去。Shrews 漏掉的，大多是这一种。</p>
+<h3><span lang="en">Time and disk space to make the index</span><span lang="zh">建索引的时间和磁盘</span></h3>
+<p lang="en">How long you wait for the first index, and below it the disk space of the index. Less is better. After that, only changed files are read. Each tool had a clean copy of the source, without the output of the other tools.</p><p lang="zh">上面是第一次建索引要等多久，下面是索引占的磁盘空间。越小越好。之后只读改过的文件。每个工具都用干净的源码副本，里面没有其他工具的输出。</p>
+<div class="scroll"><table><thead><tr><th class="name"><span lang="en">Repository</span><span lang="zh">仓库</span></th><th class="n">Shrews</th><th class="n">Zoekt</th><th class="n">semble</th><th class="n">codegraph</th><th class="n">graphify</th><th class="n"><span lang="en">SCIP indexer</span><span lang="zh">SCIP 索引器</span></th></tr></thead><tbody><tr><td class="name">FFmpeg<br><small><span lang="en">10,279 files</span><span lang="zh">10,279 个文件</span></small></td><td class="n"><span lang="en">4 s</span><span lang="zh">4 秒</span><br><small>323 MB</small></td><td class="n"><span lang="en">13 s</span><span lang="zh">13 秒</span><br><small>224 MB</small></td><td class="n"><span lang="en">8 s</span><span lang="zh">8 秒</span><br><small>340 MB</small></td><td class="n"><span lang="en">21 s</span><span lang="zh">21 秒</span><br><small>241 MB</small></td><td class="n"><span lang="en">26 s</span><span lang="zh">26 秒</span><br><small>111 MB</small></td><td class="n"><span lang="en">24 s</span><span lang="zh">24 秒</span></td></tr><tr><td class="name">Linux<br><small><span lang="en">98,020 files</span><span lang="zh">98,020 个文件</span></small></td><td class="n"><span lang="en">1 min 49 s</span><span lang="zh">1 分 49 秒</span><br><small>5.7 GB</small></td><td class="n"><span lang="en">1 min 35 s</span><span lang="zh">1 分 35 秒</span><br><small>3.5 GB</small></td><td class="n"><span lang="en">2 min 1 s</span><span lang="zh">2 分 1 秒</span><br><small>5.0 GB</small></td><td class="n"><span lang="en">5 min 24 s</span><span lang="zh">5 分 24 秒</span><br><small>1.0 GB</small></td><td class="n"><span lang="en">1 min 44 s</span><span lang="zh">1 分 44 秒</span><br><small>0.5 GB</small></td><td class="n"><span lang="en">4 min 33 s</span><span lang="zh">4 分 33 秒</span></td></tr><tr><td class="name">Unreal Engine<br><small><span lang="en">228,022 files</span><span lang="zh">228,022 个文件</span></small></td><td class="n"><span lang="en">4 min 30 s</span><span lang="zh">4 分 30 秒</span><br><small>10 GB</small></td><td class="n">–</td><td class="n">–</td><td class="n">–</td><td class="n">–</td><td class="n">–</td></tr></tbody></table></div>
+<ul lang="en" class="note">
+<li><b>Shrews:</b> v0.3. FFmpeg and Linux show the middle of 3 runs. Unreal Engine shows the mean of 2 runs: 4 min 9 s and 4 min 51 s.</li>
+<li><b>Memory for Linux:</b> Shrews 2.8 GB, Zoekt 3.9 GB, semble 14 GB. Shrews needed 1 GB for FFmpeg and 3.4 GB for Unreal Engine.</li>
+<li><b>Linux with codegraph and graphify:</b> only the core folders, 18,064 files. The full source was too much for them.</li>
+<li><b>v0.4.6 is faster:</b> 225,258 files of Unreal Engine take 1 min 4 s and 3.3 GB on an internal SSD (one run); v0.4.2 needed 2 min 42 s there. We did not measure the other rows again.</li>
+<li><b>Unreal Engine:</b> on an external USB disk. One run on an SSD took about the same time: 4 min 46 s. We did not test the other tools there.</li>
+<li><b>SCIP indexer:</b> Shrews and Zoekt need it only for exact references. Its two times are from an earlier test.</li>
+<li><b>FFmpeg with graphify:</b> it stopped with a recursion error, so we raised the limit of Python and ran it again.</li>
+</ul><ul lang="zh" class="note">
+<li><b>Shrews：</b>v0.3。FFmpeg 和 Linux 是 3 次的中间值。Unreal Engine 是 2 次的平均值：4 分 9 秒和 4 分 51 秒。</li>
+<li><b>Linux 用的内存：</b>Shrews 2.8 GB，Zoekt 3.9 GB，semble 14 GB。Shrews 在 FFmpeg 上用 1 GB，在 Unreal Engine 上用 3.4 GB。</li>
+<li><b>codegraph 和 graphify 的 Linux：</b>只有核心文件夹，18,064 个文件。完整源码对它们来说太大。</li>
+<li><b>v0.4.6 更快：</b>225,258 个 Unreal Engine 文件，在内置 SSD 上用 1 分 4 秒和 3.3 GB 内存（跑了 1 次）；v0.4.2 在那里要 2 分 42 秒。其他行没有重新测。</li>
+<li><b>Unreal Engine：</b>放在外置 USB 磁盘上。在 SSD 上跑了一次，时间差不多：4 分 46 秒。那里没有测其他工具。</li>
+<li><b>SCIP 索引器：</b>Shrews 和 Zoekt 只有在需要精确引用时才要它。这两个时间来自以前的测试。</li>
+<li><b>graphify 的 FFmpeg：</b>它因递归太深而报错，我们调高 Python 的限制后重跑。</li>
+</ul>
+<details><summary><span lang="en">How we measured</span><span lang="zh">怎么测的</span></summary>
+<p lang="en">Mac Studio, 14 cores, December 2026. FFmpeg 1356714d11, egui 82aaef353, Python 791deb40. The agent was Claude Code with Sonnet 5.6 at medium effort. Each arm had its own copy of the source, the same tasks and a short guide to its tools; ripgrep stayed available to all. On the new repositories the four arms took turns, so they saw the same load. Shrews and Zoekt used the same SCIP files. The true answers come from ctags and the source text, not from a tested index. The samples are small: a difference under 10% means nothing.</p><p lang="zh">Mac Studio，14 核，2026 年 12 月。FFmpeg 1356714d11，egui 82aaef353，Python 791deb40。agent 是 Claude Code + Sonnet 5.6，中等 effort。每套工具有自己的源码副本、相同的题目和一份简短的工具说明；ripgrep 大家都能用。新仓库上四套轮流跑，所以负载相同。Shrews 和 Zoekt 用同样的 SCIP 文件。标准答案来自 ctags 和源码文本，不来自被测的索引。样本很小：10% 以内的差别没有意义。</p>
+</details>
+</div>
+</section>
+
+<section id="limits">
+<div>
+<h2><span lang="en">Limits you must know</span><span lang="zh">你必须知道的限制</span></h2>
+<div class="two">
+<ul lang="en">
+<li><b>Words, not ideas.</b> <code>find</code> compares words. When your words are not in the code, an embeddings tool such as semble finds more. The table above shows it.</li>
+<li><b>Very large repositories.</b> Shrews examines all files for changes before each answer. For the 98,000 files of Linux a question takes about 0.6 s, and more when the computer is busy. For 228,000 files of Unreal Engine on an external USB disk it takes 27 to 39 s.</li>
+<li><b>What is proved.</b> <a href="https://github.com/kkuzar/Shrews/blob/main/proofs/Shrews.lean">Lean proofs</a> cover a model of the index: the packing, the search in it, a stop at any moment, and an answer about a different branch or a worktree. They do not cover the parsers, SQLite or Zoekt.</li>
+<li><b>Other branches.</b> <code>merge</code> compares names, not types, so it can show a use of a different function with the same name. It uses what your last <code>git fetch</code> got.</li>
+<li><b>SCIP data has an age.</b> In files that change later, Shrews uses the syntax tree. The import compares the content, not the file times, but a small change inside one line can stay unseen. Run <code>shrews scip</code> again after large changes.</li>
+</ul>
+<ul lang="zh">
+<li><b>比较单词，不懂意思。</b><code>find</code> 只比较单词。你用的词不在代码里时，semble 这类向量工具找得更多。上面的表格能看到。</li>
+<li><b>很大的仓库。</b>每次回答前，Shrews 要检查所有文件有没有变。Linux 有 98,000 个文件，每次提问大约 0.6 秒；电脑忙时会更久。Unreal Engine 有 228,000 个文件，放在外置 USB 磁盘上，每次提问要 27 到 39 秒。</li>
+<li><b>什么是证明过的。</b><a href="https://github.com/kkuzar/Shrews/blob/main/proofs/Shrews.lean">Lean 证明</a>针对索引的模型：打包、在里面查找、任何时刻中断，以及关于另一个分支或 worktree 的回答。不包括解析器、SQLite 和 Zoekt。</li>
+<li><b>其他分支。</b><code>merge</code> 比较的是名字，不是类型，所以可能显示同名的另一个函数。它只用你上次 <code>git fetch</code> 拿到的内容。</li>
+<li><b>SCIP 数据会变旧。</b>之后改过的文件，Shrews 改用语法树。导入时比较的是内容，不是文件时间；但只在一行里的小改动可能看不出来。大改之后请再运行 <code>shrews scip</code>。</li>
+</ul>
+<ul lang="en">
+<li><b>The Go port of tree-sitter is not 100% equal to the C version.</b> On about 3,850 real files it did not crash, and 14 languages gave the same definitions. C#, Kotlin, Swift and TypeScript had small differences. PHP, Scala and Zig had fewer than four sample files, and Dart had none.</li>
+<li><b>19 languages and assembly.</b> Bash, C, C++, C#, Dart, Go, Java, JavaScript, Kotlin, Lua, PHP, Python, Ruby, Rust, Scala, Swift, TSX, TypeScript, Zig. All other text files get text search.</li>
+<li><b>v0.4 is new.</b> Please <a href="https://github.com/kkuzar/Shrews/issues">report problems</a>.</li>
+</ul>
+<ul lang="zh">
+<li><b>Go 版 tree-sitter 和 C 版不是 100% 相同。</b>我们用约 3,850 个真实文件比较：没有崩溃，14 种语言的定义完全相同；C#、Kotlin、Swift、TypeScript 有少量差别。PHP、Scala、Zig 的样本不到 4 个文件，Dart 没有样本。</li>
+<li><b>19 种语言，加汇编。</b>Bash、C、C++、C#、Dart、Go、Java、JavaScript、Kotlin、Lua、PHP、Python、Ruby、Rust、Scala、Swift、TSX、TypeScript、Zig。其他文本文件可以做文本搜索。</li>
+<li><b>v0.4 很新。</b>有问题请<a href="https://github.com/kkuzar/Shrews/issues">告诉我们</a>。</li>
+</ul>
+</div>
+</div>
+</section>
+</main>
+</div>
+<footer class="band green"><div>
+<p class="lead"><span lang="en">A shrew is very small, very quick and always hungry.</span><span lang="zh">鼩鼱（shrew）很小，很快，总是很饿。</span></p>
+<nav aria-label="Footer"><a href="docs.html"><span lang="en">Docs</span><span lang="zh">文档</span></a><a href="docs.html#limits"><span lang="en">Limits</span><span lang="zh">限制</span></a><a href="demo.html"><span lang="en">The graph of Shrews</span><span lang="zh">Shrews 的关系图</span></a><a href="https://github.com/kkuzar/Shrews/releases">Releases</a><a href="https://github.com/kkuzar/Shrews/issues">Issues</a><a href="https://github.com/kkuzar/Shrews">github.com/kkuzar/Shrews</a></nav>
+</div></footer>
+<script src="base.js"></script>
+<script src="tui.js"></script>
+<script>
+{const a=new Map([...document.querySelectorAll('.toc a')].map(x=>[document.getElementById(x.hash.slice(1)),x])),k=[...a.keys()];
+const f=()=>{let c=k[0];for(const e of k)if(e.getBoundingClientRect().top<140&&(e.compareDocumentPosition(c)&2||c===k[0]))c=e;for(const[e,x]of a)e===c?x.setAttribute('aria-current','true'):x.removeAttribute('aria-current')};
+addEventListener('scroll',()=>requestAnimationFrame(f),{passive:true});f()}
+</script>
+</body>
+</html>
