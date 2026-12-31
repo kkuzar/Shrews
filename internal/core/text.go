@@ -181,7 +181,10 @@ func (x *Index) shards(ctx context.Context) []string {
 func listDir(dir, pattern string) (out []string) {
 	es, _ := os.ReadDir(dir)
 	for _, e := range es {
-		if ok, _ := filepath.Match(pattern, e.Name()); ok && !systemFile(e.Name()) && !(e.IsDir() && trashDir(e.Name())) {
+		if systemFile(e.Name()) || e.IsDir() && trashDir(e.Name()) {
+			continue
+		}
+		if ok, _ := filepath.Match(pattern, e.Name()); ok {
 			out = append(out, filepath.Join(dir, e.Name()))
 		}
 	}
