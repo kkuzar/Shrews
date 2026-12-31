@@ -83,10 +83,10 @@ const agents = `## Code search: shrews
 %s
 ` + "```" + `
 
-- Definitions: ` + "`shrews show A B C`" + `. For a common name, use ` + "`Type.name`" + ` or ` + "`path/to/file:name`" + `.
-- Uses: ` + "`shrews refs NAME`" + `. Call relationships: ` + "`shrews calls NAME`" + `.
-- Unknown name: ` + "`shrews find WORDS`" + `.
-- Plain text, logs, or a known file: use ` + "`rg`" + ` or read the file directly.
+- Use ` + "`shrews show A B C`" + ` for definitions. For a common name, use ` + "`Type.name`" + ` or ` + "`path/to/file:name`" + `.
+- Use ` + "`shrews refs NAME`" + ` for uses and ` + "`shrews calls NAME`" + ` for call relationships.
+- Use ` + "`shrews find WORDS`" + ` when the name is unknown.
+- For plain text, logs, or a known file, use ` + "`rg`" + ` or read the file directly.
 - Code on a different branch: add ` + "`-in BRANCH`" + `. Do not check it out.
 - Before a merge, a rebase or a pull request: ` + "`shrews merge`" + `. It finds changed functions that Git merges without a conflict, but that break their users.
 - In a Git worktree, ask as usual. If Shrews says that the worktree gets a full index of its own, tell the user about ` + "`shrews index -branches`" + `.
