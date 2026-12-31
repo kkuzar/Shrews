@@ -115,3 +115,14 @@ browser:[[0,0,{"0":"<span class=\"b\">shrews </span><span class=\"v\"> Index </s
 [10,"g",{}],
 [0,0,{"17":"graph: http://127.0.0.1:64364/"}]]
 };
+
+// The player of these screens. Each plays while it is visible.
+const ICON={pause:'<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 1h4v12H2zM8 1h4v12H8z"/></svg>',play:'<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 1l10 6-10 6z"/></svg>'};
+{const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+for(const el of document.querySelectorAll('.tui')){const fs=TUI[el.dataset.s],pre=el.querySelector('pre'),key=el.querySelector('kbd'),btn=el.querySelector('button');
+let rows=[],i=0,on=!calm,seen=false,timer;
+const show=()=>{const [,k,d]=fs[i];if(!i)rows=[];for(const r in d)rows[r]=d[r];pre.innerHTML=Array.from({length:19},(_,r)=>rows[r]||'').join('\n');if(k||!i){key.textContent=k||'';key.hidden=!k}i=(i+1)%fs.length};
+const next=()=>{clearTimeout(timer);if(on&&seen)timer=setTimeout(()=>{show();next()},i?Math.max(fs[i][0],fs[i][1]?700:0):3000)};
+do show();while(calm&&i);
+const face=()=>btn.innerHTML=on?ICON.pause:ICON.play;face();btn.onclick=()=>{on=!on;face();next()};
+new IntersectionObserver(e=>{seen=e.at(-1).isIntersecting;next()},{threshold:.3}).observe(el)}}

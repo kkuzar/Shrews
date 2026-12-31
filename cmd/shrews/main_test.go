@@ -34,7 +34,7 @@ func TestCommands(t *testing.T) {
 		{"help", "shrews"}, {"", "Usage"}, {"version", "shrews "}, {"agents", "shrews refs NAME"},
 		{"show Alpha", "func Alpha() { Beta() }"}, {"index", "1 files: 0 updated"}, {"refs Beta", "in Alpha"}, {"status", "go 1"},
 		{"index b", "(the index is partial: only b)"}, {"index", "0 files"}, {"s Alpha", "partial: only b"}, {"index -all", "1 files: 1 updated"}, {"index a.go -exclude x", "1 files"}, {"index -all", "1 files"},
-		{"graph -json", `"level":"dir"`}, {"graph Beta -json", `"level":"symbol"`}, {"graph -html " + page, "nodes"},
+		{"graph -json", `"level":"dir"`}, {"graph -new -json", `"level":"dir"`}, {"graph Beta -json", `"level":"symbol"`}, {"graph -html " + page, "nodes"},
 		{"status -skipped", "0 files are larger than max-size (2 MB)"}, {"report", "refs"}, {"report -bench", "calls that fit several definitions"}, {"report -delete", ""}, {"report", "Nothing was sent"},
 	} {
 		var out bytes.Buffer
@@ -55,6 +55,56 @@ func TestCommands(t *testing.T) {
 	}
 	if err := run(context.Background(), []string{"-C", filepath.Join(dir, "none"), "status"}, nil, io.Discard, io.Discard); err == nil {
 		t.Error("a missing folder gives no error")
+	}
+}
+
+func TestMergeCommand(t *testing.T) {
+	dir := repo(t)
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", args, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("add", "a.go")
+	git("commit", "-qm", "x")
+	git("checkout", "-qb", "work")
+	git("rm", "-q", "a.go")
+	at := dir
+	for _, c := range []struct{ args, out, log string }{
+		{"index", "0 files", "branch main: 1 files differ"},
+		{"show Alpha -in main", "func Alpha() { Beta() }", ""},
+		{"graph -json -level symbol -in main", `"name":"Alpha"`, ""},
+		{"branch side", "", ""},
+		{"index -branches", "0 files", "branch main: 1 files differ"},
+		{"worktree tree", "", ""},
+		{"index", "1 files", "this worktree uses the index in"},
+		{"graph -json -level symbol", `"name":"Alpha"`, ""},
+		{"status", "with 1 files of its own", ""},
+		{"main", "", ""},
+		{"index -branches=false", "0 files", ""},
+		{"merge", "merge main into the current branch: 0 commits", ""},
+	} {
+		switch c.args {
+		case "branch side":
+			git("branch", "side", "main")
+			continue
+		case "worktree tree":
+			at = filepath.Join(t.TempDir(), "tree")
+			git("worktree", "add", "-q", at, "main")
+			continue
+		case "main":
+			at = dir
+			continue
+		}
+		var out, log bytes.Buffer
+		if err := run(context.Background(), append([]string{"-C", at}, strings.Fields(c.args)...), nil, &out, &log); err != nil {
+			t.Errorf("%s: %v", c.args, err)
+		}
+		if !strings.Contains(out.String(), c.out) || !strings.Contains(log.String(), c.log) {
+			t.Errorf("%s: %s\n%s", c.args, &out, &log)
+		}
 	}
 }
 

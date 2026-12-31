@@ -29,6 +29,10 @@ func TestInstallAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	head, text, ok := strings.Cut(text, "\n---\n\n") // the start of a skill is not for CLAUDE.md
+	if !ok || !strings.HasPrefix(head, "---\nname: shrews\ndescription: ") || !strings.HasPrefix(text, "## Code search") {
+		t.Errorf("not a skill: %s", head)
+	}
 	claude, codex := filepath.Join(home, ".claude", "CLAUDE.md"), filepath.Join(home, "other", "AGENTS.md")
 	if err := os.Mkdir(filepath.Dir(claude), 0o755); err != nil {
 		t.Fatal(err)

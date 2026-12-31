@@ -21,8 +21,9 @@ var generated = regexp.MustCompile("DO NOT EDIT|@generated")
 
 // Bench measures questions that it makes from the index. It prints no name and no answer, and the log does not get the questions.
 func (x *Index) Bench(ctx context.Context, w io.Writer, limit time.Duration) error {
-	var files, defs, refs int
-	if err := x.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM file),(SELECT coalesce(max(id),0) FROM def),(SELECT coalesce(max(rowid),0) FROM ref)`).Scan(&files, &defs, &refs); err != nil {
+	x = x.full() // the numbers of a layer have a gap
+	var files, defs, posts int
+	if err := x.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM file),(SELECT coalesce(max(id),0) FROM def),(SELECT coalesce(max(rowid),0) FROM post)`).Scan(&files, &defs, &posts); err != nil {
 		return err
 	}
 	if files == 0 {
@@ -35,8 +36,8 @@ func (x *Index) Bench(ctx context.Context, w io.Writer, limit time.Duration) err
 	fmt.Fprintf(w, "\nbench\ncheck for changed files %s\n", aboutTime(time.Since(t).Milliseconds()))
 	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	// each reads n rows at equal steps through a table with the last id `last`. The query gets the id.
-	each := func(n, last int, query string, do func(string)) {
+	// every reads n rows at equal steps through a table with the last id `last`. The query gets the id.
+	every := func(n, last int, query string, do func(string)) {
 		for i := range n {
 			var s string
 			if limited.Err() == nil && x.db.QueryRowContext(limited, query, i*last/n+1).Scan(&s) == nil {
@@ -45,7 +46,7 @@ func (x *Index) Bench(ctx context.Context, w io.Writer, limit time.Duration) err
 		}
 	}
 	cmds, took, asked := []string{"show", "refs", "calls", "find", "s"}, map[string][]int64{}, 0
-	each(benchNames, defs, "SELECT name FROM def WHERE id>=? AND kind IN ('function','method') ORDER BY id LIMIT 1", func(name string) {
+	every(benchNames, defs, "SELECT name FROM def WHERE id>=? AND kind IN ('function','method') ORDER BY id LIMIT 1", func(name string) {
 		for _, c := range cmds {
 			q := name
 			if c == "s" {
@@ -80,9 +81,20 @@ func (x *Index) Bench(ctx context.Context, w io.Writer, limit time.Duration) err
 		}
 	}
 	var d, dMore, c, cMore, f, fMore int
-	each(benchSample, defs, "SELECT name FROM def WHERE id>=? AND kind<>'file' ORDER BY id LIMIT 1", several(&d, &dMore))
-	each(benchSample, refs, "SELECT n.text FROM ref r JOIN name n ON n.id=r.name WHERE r.rowid>=? AND r.call=1 ORDER BY r.rowid LIMIT 1", several(&c, &cMore))
-	each(benchSample, files, "SELECT path FROM file WHERE id>=(SELECT min(id) FROM file)+?-1 ORDER BY id LIMIT 1", func(p string) {
+	every(benchSample, defs, "SELECT name FROM def WHERE id>=? AND kind<>'file' ORDER BY id LIMIT 1", several(&d, &dMore))
+	at := 0
+	every(benchSample, posts, "SELECT data FROM post WHERE rowid>=? ORDER BY rowid LIMIT 1", func(b string) {
+		var calls []string
+		decode([]byte(b), "", func(u use) {
+			if u.call {
+				calls = append(calls, u.name)
+			}
+		})
+		if at++; len(calls) > 0 {
+			several(&c, &cMore)(calls[at*7919%len(calls)]) // a prime, so that a block with many samples gives different calls
+		}
+	})
+	every(benchSample, files, "SELECT path FROM file WHERE id>=(SELECT min(id) FROM file)+?-1 ORDER BY id LIMIT 1", func(p string) {
 		if h, err := os.Open(x.path(p)); err == nil {
 			b, _ := io.ReadAll(io.LimitReader(h, 2<<10))
 			_ = h.Close()

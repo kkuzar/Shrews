@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path"
@@ -85,6 +86,9 @@ func readConfig(file string) (Scope, error) {
 
 // SetScope stores the choice of `shrews index -only -exclude -add`. An empty scope selects all files again.
 func (x *Index) SetScope(ctx context.Context, s Scope) error {
+	if x.base != nil {
+		return x.notHere("index")
+	}
 	for i, p := range s.Include { // allow ./src and paths from the shell
 		s.Include[i] = strings.TrimPrefix(filepath.ToSlash(p), "./")
 	}
@@ -111,11 +115,11 @@ func (x *Index) SetScope(ctx context.Context, s Scope) error {
 
 // Scope returns the stored choice together with the configuration file.
 func (x *Index) Scope(ctx context.Context) (conf, flags Scope, err error) {
-	if conf, err = readConfig(filepath.Join(x.Root, ConfigName)); err != nil {
+	if conf, err = readConfig(x.path(ConfigName)); err != nil {
 		return conf, flags, err
 	}
 	var v string
-	if x.db.QueryRowContext(ctx, "SELECT v FROM meta WHERE k='scope'").Scan(&v) == nil {
+	if x.full().db.QueryRowContext(ctx, "SELECT v FROM meta WHERE k='scope'").Scan(&v) == nil {
 		err = json.Unmarshal([]byte(v), &flags)
 	}
 	return conf, flags, err
@@ -302,6 +306,11 @@ func (x *Index) newLister(ctx context.Context) (*lister, error) {
 
 // list returns the files to index: all files that Git does not ignore, limited by the scope.
 func (x *Index) list(ctx context.Context) (*lister, error) {
+	if x.only != nil {
+		l := &lister{x: x, files: map[string]fileInfo{}, max: math.MaxInt64}
+		x.stat(x.only, func(i int, st stat) { l.add(ctx, x.only[i], st) })
+		return l, ctx.Err()
+	}
 	l, err := x.newLister(ctx)
 	if err != nil {
 		return nil, err
@@ -326,6 +335,9 @@ func (x *Index) list(ctx context.Context) (*lister, error) {
 
 // TooLarge lists the files that are larger than max-size.
 func (x *Index) TooLarge(ctx context.Context) (files []string, maxSize int64, err error) {
+	if x.tree {
+		x = x.disk()
+	}
 	l, err := x.list(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -427,6 +439,9 @@ func (l *lister) inScope(rel string) bool {
 
 func (l *lister) add(ctx context.Context, rel string, st stat) {
 	if st.mode.IsDir() { // a submodule, or a repository inside this one
+		if main, _ := linked(l.x.path(rel)); main != "" && (sameFile(main, l.x.Root) || sameFile(main, first(linked(l.x.Root)))) { // a worktree has the same files again
+			return
+		}
 		l.do(func() { l.repo(ctx, rel) })
 	}
 	if !st.mode.IsRegular() {

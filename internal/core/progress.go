@@ -164,7 +164,7 @@ func (p *progress) tick() {
 	}
 }
 
-func (x *Index) progressFile() string { return filepath.Join(x.Root, dirName, "progress.json") }
+func (x *Index) progressFile() string { return filepath.Join(x.dir, "progress.json") }
 
 // save replaces the file in one step. Without the file, only `shrews status` knows less.
 func (p *progress) save() {
@@ -177,6 +177,7 @@ func (p *progress) save() {
 
 // Running tells what another process does with the index, or where it died. It never waits for the lock.
 func (x *Index) Running(ctx context.Context) string {
+	x = x.full()
 	b, err := os.ReadFile(x.progressFile())
 	var s State
 	if err != nil || json.Unmarshal(b, &s) != nil || s.N == 0 {

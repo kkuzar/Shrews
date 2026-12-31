@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -140,6 +141,30 @@ func TestSameNames(t *testing.T) {
 	}
 }
 
+// The closest definition wins; then the type of the user decides. Two that fit equally give no edge.
+func TestResolvePlaces(t *testing.T) {
+	x := setup(t)
+	method := func(typ, name string) string { return "func (" + typ + ") " + name + "() {}\n" }
+	write(t, x.Root, "a/t.go", "package a\n\n"+method("T", "Far")+method("T", "Twice"))
+	write(t, x.Root, "b/u.go", "package b\n\n"+method("U", "Far")+method("U", "Twice")+method("U", "Near"))
+	write(t, x.Root, "d/t.go", "package d\n\n"+method("T", "Twice")+method("U", "Side"))
+	write(t, x.Root, "c/near.go", "package c\n\n"+method("T", "Side")+method("V", "Side")+method("W", "Near"))
+	write(t, x.Root, "c/more.go", "package c\n\n"+method("W", "Near")+method("V", "Near"))
+	write(t, x.Root, "c/use.go", "package c\n\nfunc (T) run() { x.Far(); x.Twice(); x.Side() }\nfunc (W) walk() { x.Near(); x.Far() }\nfunc (V) go1() { x.Near(); New(T{}) }\n")
+	update(t, x, false)
+	got := ask(t, x, "calls", "T.run")
+	has(t, got, "calls 2\n", "a/t.go:3 T.Far", "c/near.go:3 T.Side", "+ 1 calls to a name with several definitions")
+	has(t, ask(t, x, "calls", "W.walk"), "calls 0\n", "+ 2 calls") // two W.Near in the folder, no W.Far
+	has(t, ask(t, x, "calls", "V.go1"), "calls 1\n", "c/more.go:4 V.Near")
+	g, err := x.Graph(t.Context(), "symbol", "", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Edges) != 6 { // 3 of the first files
+		t.Errorf("%+v", g.Edges)
+	}
+}
+
 func TestErrors(t *testing.T) {
 	x := setup(t)
 	for _, args := range [][]string{{}, {"show"}, {"fly", "a"}, {"s", "("}} {
@@ -208,29 +233,56 @@ func exactRepo(t *testing.T) *Index {
 	return x
 }
 
-// `calls` reads only a part of the edges. It must agree with the full graph.
-func TestLoadPart(t *testing.T) {
+// `calls` reads the edges of one definition, the view those of many, and the stored map all of them. They must agree.
+func TestNearAndMap(t *testing.T) {
 	x := exactRepo(t)
-	write(t, x.Root, "m/d.go", "package m\n\nfunc extra(t T) { t.Close(); Helper(); extra(t); use(t, U{}) }\n")
+	ctx := t.Context()
+	write(t, x.Root, "m/d.go", "package m\n\nfunc extra(t T) { t.Close(); Helper(); extra(t); use(t, U{}) }\n\nvar scope = extra\n")
 	check := func() {
+		t.Helper()
 		update(t, x, false)
-		all, err := x.load(context.Background(), nil)
+		ds, err := x.defs(ctx, "WHERE d.kind<>'file'")
 		if err != nil {
 			t.Fatal(err)
 		}
-		edges := 0
-		for id, d := range all.defs {
-			g, err := x.load(context.Background(), d)
+		all, err := x.near(ctx, ds, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want, got []edge
+		names := map[string]bool{}
+		for _, d := range ds {
+			names[d.Name] = true
+			g, err := x.near(ctx, []Def{d}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			edges += len(g.in[id])
-			if !slices.Equal(g.in[id], all.in[id]) || !slices.Equal(g.out[id], all.out[id]) || g.unsure[id] != all.unsure[id] || g.maybe[d.Name] != all.maybe[d.Name] {
-				t.Errorf("%s %s:\n part %v %v\n full %v %v", d.File, d.full(), g.in[id], g.out[id], all.in[id], all.out[id])
+			want = append(want, g.out[d.ID]...)
+			if !slices.Equal(g.in[d.ID], all.in[d.ID]) || !slices.Equal(g.out[d.ID], all.out[d.ID]) || g.unsure[d.ID] != all.unsure[d.ID] || g.maybe[d.Name] != all.maybe[d.Name] {
+				t.Errorf("%s %s:\n one %v %v\n all %v %v", d.File, d.full(), g.in[d.ID], g.out[d.ID], all.in[d.ID], all.out[d.ID])
 			}
 		}
-		if edges < 5 {
-			t.Errorf("only %d edges", edges)
+		out, err := x.near(ctx, ds, names)
+		if err != nil || !maps.EqualFunc(out.out, all.out, slices.Equal[[]edge]) {
+			t.Errorf("only the edges from ds:\n%v\n%v %v", out.out, all.out, err)
+		}
+		g, err := x.Graph(ctx, "symbol", "", 1, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range g.Edges {
+			got = append(got, edge{e.S, e.T, e.N, e.P == "exact"})
+		}
+		order := func(a, b edge) int { return cmp.Or(cmp.Compare(a.from, b.from), cmp.Compare(a.to, b.to)) }
+		slices.SortFunc(want, order)
+		slices.SortFunc(got, order)
+		if len(want) < 5 || !slices.Equal(want, got) {
+			t.Errorf("near %v\n map %v", want, got)
+		}
+		for _, n := range g.Nodes {
+			if n.In != len(all.in[n.ID]) || n.Out != len(all.out[n.ID]) {
+				t.Errorf("%s: %d in, %d out, want %d and %d", n.Name, n.In, n.Out, len(all.in[n.ID]), len(all.out[n.ID]))
+			}
 		}
 	}
 	check()

@@ -1,0 +1,16 @@
+/* The documentation page. */
+.page{display:grid;grid-template-columns:200px minmax(0,1fr);gap:0 64px;padding:56px 0 120px;align-items:start}
+.toc{position:sticky;top:24px;font-size:15.5px;max-height:calc(100vh - 48px);overflow:auto}.toc ol{list-style:none;margin:0;padding:0}.toc a{display:block;padding:6px 12px;border-radius:8px;text-decoration:none;color:var(--dim);line-height:1.4}.toc .sub a{padding-left:28px}.toc a:hover{color:var(--ink);background:var(--code)}.toc a[aria-current]{color:var(--ink);background:var(--mint);font-weight:600}
+.doc h1{font-size:clamp(38px,4.6vw,60px)}.doc h2{font-size:clamp(28px,3vw,38px);margin:0 0 16px}
+.doc section{margin-top:80px;padding-top:48px;border-top:3px solid var(--line)}
+.doc h3{margin:40px 0 12px}.doc h2+h3{margin-top:0}.doc .bars h3,.doc .tut h3,.doc .two h3{margin-top:0}.doc h2:not(:first-child){margin-top:72px}
+.doc p,.doc ul{max-width:70ch}.doc ul,.doc ol{padding-left:22px}.doc li{margin-bottom:8px}.doc .scroll,.doc .two+.note{margin-block:12px 20px}
+.doc pre+.note{margin-top:20px}.doc .note+h3{margin-top:32px}.doc pre b{color:var(--hot)}.doc .two{gap:28px 40px}.doc .bar{font-size:15px;grid-template-columns:7.6em minmax(0,1fr)}
+.key{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px;margin:32px 0 40px;font-size:15.5px;line-height:1.4}.key b{display:block;font:800 clamp(30px,3.4vw,44px)/1.15 "Recursive Casual",var(--sans)}.key span{color:var(--dim)}
+.tut{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:16px 40px;align-items:start;margin:40px 0 56px}.tut p,.tut li{font-size:16px}.tut .term,.tut pre,.tut>div{min-width:0}.tut .tui pre{font-size:clamp(9px,calc((100cqw - 42px)/50.8),14px)}
+#use .two{grid-template-columns:minmax(0,1fr)}@media(min-width:561px){p code,li code{white-space:nowrap}}
+.lab{margin:24px 0 0}.lab dt{font:700 16px var(--mono)}.lab dd{margin:2px 0 16px}
+.doc .cmd code{font-size:13.5px}iframe{display:block;width:100%;height:min(560px,75vh);border:3px solid var(--line);border-radius:14px;background:var(--ground)}
+details summary{cursor:pointer;font-weight:600;padding:12px 0}#reference .name code{white-space:nowrap}
+@media(max-width:1000px){.page{grid-template-columns:minmax(0,1fr);padding-top:32px}.toc{position:static;max-height:none;margin-bottom:40px;padding-bottom:20px;border-bottom:1px solid var(--rule)}.toc ol{columns:2;column-gap:16px}.toc a{padding:8px 8px 8px 0}.toc .sub a{padding-left:16px}.toc a[aria-current]{background:none;font-weight:400;color:var(--dim)}}
+@media(max-width:760px){.tut{grid-template-columns:minmax(0,1fr)}.key{grid-template-columns:1fr 1fr}.doc section{margin-top:56px;padding-top:36px}}

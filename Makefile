@@ -4,7 +4,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 export CGO_ENABLED = 0
 
-.PHONY: build install test race cover lint demo notices snapshot
+.PHONY: build install test race cover lint demo notices snapshot proofs
 
 build: # bin/shrews
 	go build -trimpath -tags $(TAGS) -ldflags "$(LDFLAGS)" -o bin/ ./cmd/shrews
@@ -21,6 +21,14 @@ race:
 cover:
 	go test -tags $(TAGS) -coverpkg=./... -coverprofile=coverage.out ./...
 	go tool cover -func=coverage.out | tail -1
+
+proofs: # needs Lean, see proofs/lean-toolchain; BLESS=1 writes new vectors
+	! grep -nwE 'sorry|admit|axiom|unsafe|native_decide' proofs/Shrews.lean
+	lean -DwarningAsError=true proofs/Shrews.lean
+	@for bad in 'theorem t : 1 = 2 := by decide' 'theorem t : 1 = 2 := sorry'; do \
+	if echo "$$bad" | lean -DwarningAsError=true --stdin >/dev/null 2>&1; then echo "Lean accepts: $$bad"; exit 1; fi; done
+	lean --run proofs/Shrews.lean > proofs/vectors.txt$(if $(BLESS),,.new)
+	$(if $(BLESS),,diff proofs/vectors.txt proofs/vectors.txt.new && rm proofs/vectors.txt.new)
 
 lint:
 	test -z "$$(gofmt -l .)"

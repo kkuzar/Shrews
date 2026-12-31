@@ -41,11 +41,15 @@ Questions (the first one makes the index; changed files are always read again)
 %s
 
 Index
-index             make or update the index in .shrews/. It skips what .gitignore ignores, and node_modules/.
+index             make or update the index in .shrews/, also for the main and the base branch: only files that differ.
+                  It skips what .gitignore ignores, and node_modules/.
                   -only PATH      index only this folder or pattern (repeat it for more)
                   -exclude PATH   leave this folder or pattern out (repeat it for more)
                   -add PATH       also index this folder or file when Git ignores it: -add node_modules/react
                   -all            forget -only, -exclude and -add. Without flags, the last choice stays.
+                  -branches       also index all local branches that are not merged into main, and let each Git
+                                  worktree use this index: it adds only the files that differ. The choice stays;
+                                  -branches=false ends it
                   A .shrewsrc file in the root does the same for the full team. Its lines are:
                   include src/ | exclude *.gen.go | max-size 5MB (default: 2MB)
                   .shrews/config.yaml is for you only; it leaves out .*/ (not .github/) and graphify-out/
@@ -62,9 +66,13 @@ tui               open a screen that shows the progress of the index, then all i
                   its page Folders puts folders in the index or leaves them out
 graph [FOCUS]     open the relationship view. -level dir|file|symbol -depth N -limit N -addr HOST:PORT
                   -html FILE writes one page to share, -json writes the data, -no-open does not start a browser
+                  -in BRANCH shows a different branch
+                  -new makes the map of a large repository again after a change; without it, the old one shows at once
 mcp               run an MCP server on stdin and stdout
-agents            print the instructions to put in CLAUDE.md or AGENTS.md
-                  -install writes them for all repositories: ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md
+agents            -install teaches Claude Code and Codex to use Shrews, in all repositories:
+                  it writes a section in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md, and replaces an old one
+                  Without it, print the same as a skill for each other agent: save it as shrews/SKILL.md
+                  in the folder where that agent reads skills
 version
 
 `
@@ -77,11 +85,23 @@ Use ` + "`shrews`" + ` before grep, find or reading full files. It returns small
 %s
 ` + "```" + `
 
+- It always sees your last edit. You never need to run an index command.
 - Know the name: ` + "`shrews show NAME`" + `. Do not open the file.
 - Do not know the name: ` + "`shrews find WORDS`" + `, then ` + "`show`" + `.
-- Before you change a function: ` + "`shrews refs NAME`" + `.
-- Give several names in one call: ` + "`shrews show A B C`" + `.
+- Before you change a function: ` + "`shrews refs NAME`" + `. For the flow of calls: ` + "`shrews calls NAME`" + `.
+- Give several names in one call: ` + "`shrews show A B C`" + `. When an answer says that it is cut, add ` + "`-n N`" + `.
+- Code on a different branch: add ` + "`-in BRANCH`" + `. Do not check it out.
+- Before a merge, a rebase or a pull request: ` + "`shrews merge`" + `. It finds changed functions that Git merges without a conflict, but that break their users.
+- In a Git worktree, ask as usual. If Shrews says that the worktree gets a full index of its own, tell the user about ` + "`shrews index -branches`" + `.
 - %s
+`
+
+// skill stands before the instructions, so that they are a SKILL.md file for all agents that read skills.
+const skill = `---
+name: shrews
+description: Search and read code with the shrews command. Use it before grep, find or opening files, to find a function, type or file, to see its source, its users and its calls, to look at a different branch, and to check what a merge breaks.
+---
+
 `
 
 func main() {
@@ -118,13 +138,13 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 		text := fmt.Sprintf(agents, "shrews "+strings.ReplaceAll(core.Usage, "\n", "\nshrews "), core.Labels)
 		switch strings.Join(args, " ") {
 		case "":
-			fmt.Fprint(out, text)
+			fmt.Fprint(out, skill+text)
 			return nil
 		case "-install":
 			return installAgents(out, text)
 		}
 		return errors.New("`shrews agents` has the option -install only")
-	case "", "tui", "s", "search", "find", "show", "refs", "calls", "index", "scip", "status", "graph", "mcp", "report", "clean", "--clean":
+	case "", "tui", "s", "search", "find", "show", "refs", "calls", "merge", "index", "scip", "status", "graph", "mcp", "report", "clean", "--clean":
 	default:
 		return fmt.Errorf("unknown command %q; see `shrews help`", cmd)
 	}
@@ -214,6 +234,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, log io.Writer) e
 	}
 	switch cmd {
 	case "", "index":
+		if main := x.Main(); main != "" {
+			x.Log("this worktree uses the index in %s, and adds only the files that differ", main)
+		}
+		for _, b := range x.Branches(ctx) {
+			x.Log("branch %s: %d files differ, indexed for merge and -in", b.Name, b.Files)
+		}
 		if isTerminal(out) {
 			fmt.Fprint(out, result(st, time.Since(t), x.Note(ctx), x.Exact(ctx)))
 			return emptyScope(ctx, x, st, out)
@@ -334,7 +360,17 @@ func setScope(ctx context.Context, x *core.Index, args []string) error {
 	f.Var(&exclude, "exclude", "leave this folder or pattern out")
 	f.Var(&add, "add", "also index this folder or file, when Git ignores it")
 	all := f.Bool("all", false, "forget -only, -exclude and -add")
+	branches := f.Bool("branches", false, "all local branches that are not merged, and the worktrees")
 	if err := f.Parse(args); err != nil {
+		return err
+	}
+	var err error
+	f.Visit(func(g *flag.Flag) {
+		if g.Name == "branches" {
+			err = x.SetBranches(ctx, *branches)
+		}
+	})
+	if err != nil {
 		return err
 	}
 	only = append(only, f.Args()...) // `shrews index src lib` is the same as -only src -only lib
@@ -378,6 +414,8 @@ func graph(ctx context.Context, x *core.Index, args []string, out io.Writer) err
 	asJSON := f.Bool("json", false, "write the data")
 	addr := f.String("addr", "127.0.0.1:0", "address of the local server")
 	noOpen := f.Bool("no-open", false, "do not start a browser")
+	in := f.String("in", "", "a different branch")
+	fresh := f.Bool("new", false, "make the map again after a change")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -392,10 +430,26 @@ func graph(ctx context.Context, x *core.Index, args []string, out io.Writer) err
 			*level = "symbol"
 		}
 	}
+	if *in != "" {
+		s, err := x.On(ctx, *in)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		x = s
+	}
+	if *fresh {
+		if err := x.Remap(ctx); err != nil {
+			return err
+		}
+	}
 	if *html != "" || *asJSON {
 		g, err := x.Graph(ctx, *level, focus, *depth, *limit)
 		if err != nil {
 			return err
+		}
+		if g.Old {
+			x.Log("the map is from before the last change; add -new to make it new")
 		}
 		if *asJSON {
 			return json.NewEncoder(out).Encode(g)

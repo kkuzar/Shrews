@@ -52,6 +52,7 @@ type home struct {
 	pages [2]string // see tabs
 	page  int
 	busy  bool         // an update runs
+	fresh bool         // the user wants a new map
 	steps []core.State // the phases of the last update
 	runs  bool         // the last one of steps still runs
 	log   []string     // the last messages
@@ -67,6 +68,7 @@ const foldersPage = 2
 type loaded struct {
 	pages [2]string
 	dirs  []core.Folder
+	old   bool // the map is from before the last change
 	err   error
 }
 
@@ -93,9 +95,18 @@ func (h home) load() tea.Msg {
 	if err != nil {
 		return loaded{err: err}
 	}
+	branches := h.x.Branches(h.ctx)
 	status, err := h.x.Status(h.ctx)
 	if err != nil {
 		return loaded{err: err}
+	}
+	for _, b := range branches {
+		status += fmt.Sprintf("branch %s: %d files differ\n", b.Name, b.Files)
+	}
+	if h.fresh {
+		if err := h.x.Remap(h.ctx); err != nil {
+			return loaded{err: err}
+		}
 	}
 	g, err := h.x.Graph(h.ctx, "dir", "", 1, 300)
 	if err != nil {
@@ -106,7 +117,7 @@ func (h home) load() tea.Msg {
 		return loaded{err: err}
 	}
 	status = summary(st, g, time.Since(t)) + status
-	return loaded{pages: [2]string{status, draw(g)}, dirs: dirs}
+	return loaded{pages: [2]string{status, draw(g)}, dirs: dirs, old: g.Old}
 }
 
 // summary tells what is ready: the index, and the graph that comes from it.
@@ -242,6 +253,9 @@ func (h home) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			h.note = "error: " + msg.err.Error()
 			return h, nil
 		}
+		if msg.old {
+			h.note = "map from before the last change; press r to make it new"
+		}
 		h.pages = msg.pages
 		if n := len(h.steps); n > 0 {
 			h.pages[0] += "\nlast update:\n" + h.progress()
@@ -272,7 +286,7 @@ func (h home) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if h.busy {
 				return h, nil
 			}
-			h.busy, h.note, h.steps, h.log = true, "updating…", nil, nil
+			h.busy, h.fresh, h.note, h.steps, h.log = true, true, "updating…", nil, nil
 			return h, h.load
 		case "g":
 			if h.url == "" {

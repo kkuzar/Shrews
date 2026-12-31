@@ -1,7 +1,10 @@
 package core
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -21,19 +24,29 @@ const Usage = `s QUERY           text or regex search. Filters: file:PATH -file:
 find WORDS        find functions, types and documents by meaning words (BM25)
 show NAME|FILE    source of a definition (Name, Type.Name, file.go:Name, file.go:42); a file path gives its outline
 refs NAME         who uses NAME, grouped by file, with the function that holds each use
-calls NAME        what NAME calls, and who calls NAME`
+calls NAME        what NAME calls, and who calls NAME
+show NAME -in BRANCH   ask another branch without a checkout; it works with all questions
+merge [BRANCH]    what a merge of BRANCH (default: the base branch) breaks: conflicts, changes on both sides, changed functions in use`
 
 // Labels explains how much to trust an answer.
 const Labels = `Labels: [exact] = compiler data (SCIP). [syntax] = same name in the syntax tree, can be a different symbol. [text] = text match only.`
 
-const defCols = "d.id, d.name, d.parent, d.kind, d.sig, f.path, d.doc, d.line, d.end FROM def d JOIN file f ON f.id=d.file "
+const defCols = "d.id, d.name, d.parent, d.kind, d.sig, f.path, f.lang, d.doc, d.line, d.end FROM def d JOIN file f ON f.id=d.file "
 
 func (x *Index) defs(ctx context.Context, where string, a ...any) ([]Def, error) {
+	if cond, order, ok := strings.Cut(where, "ORDER BY"); ok && x.own != nil {
+		// SQLite uses the indexes under the views only when nothing sorts them.
+		return scanDefs(ctx, x.db, "WITH d AS MATERIALIZED (SELECT "+defCols+cond+") SELECT * FROM d ORDER BY "+strings.ReplaceAll(order, "f.path", "d.path"), a...)
+	}
 	return queryDefs(ctx, x.db, where, a...)
 }
 
 func queryDefs(ctx context.Context, q querier, where string, a ...any) ([]Def, error) {
-	rows, err := q.QueryContext(ctx, "SELECT "+defCols+where, a...)
+	return scanDefs(ctx, q, "SELECT "+defCols+where, a...)
+}
+
+func scanDefs(ctx context.Context, q querier, query string, a ...any) ([]Def, error) {
+	rows, err := q.QueryContext(ctx, query, a...)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +54,7 @@ func queryDefs(ctx context.Context, q querier, where string, a ...any) ([]Def, e
 	var out []Def
 	for rows.Next() {
 		var d Def
-		if err := rows.Scan(&d.ID, &d.Name, &d.Parent, &d.Kind, &d.Sig, &d.File, &d.Doc, &d.Line, &d.End); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.Parent, &d.Kind, &d.Sig, &d.File, &d.lang, &d.Doc, &d.Line, &d.End); err != nil {
 			return nil, err
 		}
 		out = append(out, d)
@@ -105,7 +118,13 @@ func (x *Index) Run(ctx context.Context, w io.Writer, args []string) error {
 		return fmt.Errorf("no command. Use:\n%s", Usage)
 	}
 	m, start := &meter{Writer: w}, time.Now()
-	err := x.run(ctx, m, args)
+	run := func(m *meter) error { return x.run(ctx, m, args) }
+	var err error
+	if x.own != nil {
+		err = x.steady(ctx, m, run)
+	} else {
+		err = run(m)
+	}
 	cmd := args[0]
 	if cmd == "search" {
 		cmd = "s"
@@ -118,6 +137,7 @@ func (x *Index) run(ctx context.Context, w *meter, args []string) error {
 	fl := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
 	n := fl.Int("n", 0, "maximum number of results")
+	in := fl.String("in", "", "a different branch")
 	var pos []string
 	for rest := args[1:]; ; { // flags can stand before or after the words
 		if err := fl.Parse(rest); err != nil {
@@ -132,16 +152,31 @@ func (x *Index) run(ctx context.Context, w *meter, args []string) error {
 		}
 		pos, rest = append(pos, fl.Arg(0)), fl.Args()[1:]
 	}
+	if args[0] == "merge" && len(pos) < 2 && *in == "" {
+		return x.merge(ctx, w, strings.Join(pos, ""), cmp.Or(max(*n, 0), 20))
+	}
 	if len(pos) == 0 {
 		return fmt.Errorf("%s needs an argument. Use:\n%s", args[0], Usage)
 	}
+	if *in != "" {
+		s, err := x.On(ctx, *in)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		return s.steady(ctx, w, func(w *meter) error { return s.answer(ctx, w, args[0], pos, *n) })
+	}
+	return x.answer(ctx, w, args[0], pos, *n)
+}
+
+func (x *Index) answer(ctx context.Context, w *meter, cmd string, pos []string, n int) error {
 	limit := func(d int) int {
-		if *n > 0 {
-			return *n
+		if n > 0 {
+			return n
 		}
 		return d
 	}
-	switch args[0] {
+	switch cmd {
 	case "s", "search":
 		return x.search(ctx, w, strings.Join(pos, " "), limit(30))
 	case "find":
@@ -152,7 +187,7 @@ func (x *Index) run(ctx context.Context, w *meter, args []string) error {
 			fmt.Fprintln(w)
 		}
 		var err error
-		switch args[0] {
+		switch cmd {
 		case "show":
 			err = x.show(ctx, w, p, limit(3))
 		case "refs":
@@ -160,7 +195,7 @@ func (x *Index) run(ctx context.Context, w *meter, args []string) error {
 		case "calls":
 			err = x.calls(ctx, w, p, limit(40))
 		default:
-			return fmt.Errorf("unknown command %q. Use:\n%s", args[0], Usage)
+			return fmt.Errorf("unknown command %q. Use:\n%s", cmd, Usage)
 		}
 		if err != nil {
 			return err
@@ -231,7 +266,27 @@ func (x *Index) find(ctx context.Context, w *meter, q string, n int) error {
 }
 
 // Find ranks definitions with BM25 over the split words of names, paths, comments and code.
-func (x *Index) Find(ctx context.Context, q string, n int) ([]Def, error) {
+func (x *Index) Find(ctx context.Context, q string, n int) (out []Def, err error) {
+	var all [][]Def
+	for _, i := range x.parts() {
+		ds, err := x.findIn(ctx, i, q, n)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, ds)
+	}
+	for i := range n { // the scores of two indexes do not compare, so take one of each in turn
+		for _, ds := range all {
+			if i < len(ds) {
+				out = append(out, ds[i])
+			}
+		}
+	}
+	return out[:min(n, len(out))], nil
+}
+
+// findIn ranks with the words of one part of x.
+func (x *Index) findIn(ctx context.Context, part *Index, q string, n int) ([]Def, error) {
 	var terms []string
 	for _, t := range strings.Fields(split(q)) {
 		if !slices.Contains(stopWords, t) {
@@ -246,14 +301,61 @@ func (x *Index) Find(ctx context.Context, q string, n int) ([]Def, error) {
 	if slices.Contains(terms, `"test"`) || slices.Contains(terms, `"tests"`) {
 		weight = 1
 	}
-	return x.defs(ctx, `JOIN (SELECT rowid, bm25(ft,5,2,1) AS s FROM ft WHERE ft MATCH ? ORDER BY s LIMIT ?) r ON r.rowid=d.id
-		ORDER BY r.s * CASE WHEN f.path LIKE '%test%' THEN ? ELSE 1 END LIMIT ?`, strings.Join(terms, " OR "), n*5+20, weight, n)
+	db, _, _ := part.words(ctx)
+	for i := 0; db == nil && i < 20; i++ { // another process can be between its two commits
+		if fs, err := part.files(ctx, "LIMIT 1"); err != nil || len(fs) == 0 {
+			return nil, err
+		}
+		time.Sleep(50 * time.Millisecond)
+		db, _, _ = part.words(ctx)
+	}
+	if db == nil {
+		return nil, errors.New("the words of `find` are missing; run `shrews index`")
+	}
+	defer db.Close()
+	for limit := n*5 + 20; ; limit *= 8 {
+		var list []int64
+		score := map[int64]float64{}
+		if err := each(ctx, db, func(rows *sql.Rows) error {
+			var id int64
+			var s float64
+			err := rows.Scan(&id, &s)
+			list, score[id] = append(list, id), s
+			return err
+		}, "SELECT rowid, bm25(ft,5,2,1) AS s FROM ft WHERE ft MATCH ? ORDER BY s LIMIT ?", strings.Join(terms, " OR "), limit); err != nil {
+			return nil, err
+		}
+		ds, err := x.defs(ctx, "WHERE d.id"+inList, jsonList(list))
+		if err != nil {
+			return nil, err
+		}
+		if len(ds) < n && len(list) == limit {
+			continue // the best ones are in files that differ
+		}
+		for _, d := range ds {
+			if strings.Contains(strings.ToLower(d.File), "test") {
+				score[d.ID] *= weight
+			}
+		}
+		at := map[int64]int{}
+		for i, id := range list {
+			at[id] = i
+		}
+		slices.SortFunc(ds, func(a, b Def) int { return cmp.Or(cmp.Compare(score[a.ID], score[b.ID]), at[a.ID]-at[b.ID]) })
+		return ds[:min(n, len(ds))], nil
+	}
 }
 
 func (x *Index) lines(file string) []string {
 	b, err := os.ReadFile(x.path(file))
 	if err != nil {
 		return nil
+	}
+	if x.own != nil {
+		var h int64
+		if x.db.QueryRow("SELECT hash FROM file WHERE path=?", file).Scan(&h) == nil && h != hash(b) {
+			x.torn.Store(true)
+		}
 	}
 	return strings.Split(string(b), "\n")
 }
@@ -279,6 +381,10 @@ func otherCase(name string) string {
 	return name[:i] + string(c) + name[i+n:]
 }
 
+func (x *Index) inFile(ctx context.Context, file string) ([]Def, error) {
+	return x.defs(ctx, "WHERE f.path=? ORDER BY d.line, d.end DESC", file)
+}
+
 // showFile answers for the last part of a path. It returns false if no file has it.
 func (x *Index) showFile(ctx context.Context, w *meter, name string) (bool, error) {
 	fs, err := x.files(ctx, "WHERE substr(path, -length(?1)) = ?1 ORDER BY path LIMIT 11", "/"+strings.TrimPrefix(name, "/"))
@@ -286,7 +392,7 @@ func (x *Index) showFile(ctx context.Context, w *meter, name string) (bool, erro
 		return false, err
 	}
 	if len(fs) == 1 {
-		ds, err := x.defs(ctx, "WHERE f.path=? ORDER BY d.line, d.end DESC", fs[0].path)
+		ds, err := x.inFile(ctx, fs[0].path)
 		if err != nil || len(ds) == 0 {
 			return false, err
 		}
@@ -304,7 +410,7 @@ func (x *Index) showFile(ctx context.Context, w *meter, name string) (bool, erro
 }
 
 func (x *Index) show(ctx context.Context, w *meter, name string, n int) error {
-	if ds, err := x.defs(ctx, "WHERE f.path=? ORDER BY d.line, d.end DESC", strings.TrimPrefix(name, "./")); err != nil {
+	if ds, err := x.inFile(ctx, strings.TrimPrefix(name, "./")); err != nil {
 		return err
 	} else if len(ds) > 0 {
 		return outline(w, ds)
@@ -410,22 +516,14 @@ func (x *Index) Uses(ctx context.Context, name string) (uses []Use, targets []De
 	for _, d := range targets {
 		wanted[d.ID] = true
 	}
-	all, err := x.defs(ctx, "WHERE d.name=?", base)
-	if err != nil {
-		return nil, nil, err
-	}
-	same := map[string][]*Def{}
-	for i := range all {
-		same[base] = append(same[base], &all[i])
-	}
-	symDef, lost, err := symbols(ctx, x.db, same, "WHERE name=?", base)
-	if err != nil {
+	g := newWeb() // without files, because symbols compares only their numbers
+	if err := firstErr(g.readDefs(ctx, x.db, "AND name=?", base), g.symbols(ctx, x.db, "WHERE s.name=?", base)); err != nil {
 		return nil, nil, err
 	}
 	exactAt := map[string]bool{}
 	fallback := map[int64]bool{} // files with a use of a symbol whose definition moved away
-	rows, err := x.db.QueryContext(ctx, `SELECT o.sym, o.file, f.path, o.line, o.def, coalesce(d.name,''), coalesce(d.parent,'') FROM sym s
-		JOIN occ o ON o.sym=s.id JOIN file f ON f.id=o.file LEFT JOIN def d ON d.id=o.def WHERE s.name=?`, base)
+	rows, err := x.db.QueryContext(ctx, `SELECT o.sym, o.file, f.path, o.line, o.def, coalesce((SELECT name FROM def WHERE id=o.def),''), coalesce((SELECT parent FROM def WHERE id=o.def),'') FROM sym s
+		JOIN occ o ON o.sym=s.id JOIN file f ON f.id=o.file WHERE s.name=?`, base)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -436,9 +534,9 @@ func (x *Index) Uses(ctx context.Context, name string) (uses []Use, targets []De
 		if err := rows.Scan(&sym, &file, &u.File, &u.Line, &u.Def, &in, &parent); err != nil {
 			return nil, nil, err
 		}
-		if lost[sym] {
+		if g.lost[sym] {
 			fallback[file] = true
-		} else if d := symDef[sym]; len(targets) == 0 || d != nil && wanted[d.ID] {
+		} else if d := g.symDef[sym]; len(targets) == 0 || d != nil && wanted[g.ids[d.at]] {
 			u.In = (&Def{Name: in, Parent: parent}).full()
 			uses = append(uses, u)
 			exactAt[u.File+":"+strconv.Itoa(u.Line)] = true
@@ -448,9 +546,21 @@ func (x *Index) Uses(ctx context.Context, name string) (uses []Use, targets []De
 		return nil, nil, err
 	}
 	// SCIP does not know each name, for example a local name. Then the syntax tree answers for all files.
-	noSCIP := len(uses) == 0 && len(symDef) == 0
-	rows, err = x.db.QueryContext(ctx, `SELECT f.id, f.scip, f.path, r.lines, r.call, r.def, coalesce(d.name,''), coalesce(d.parent,'') FROM name n
-		JOIN ref r ON r.name=n.id JOIN file f ON f.id=r.file LEFT JOIN def d ON d.id=r.def WHERE n.text=?`, base)
+	noSCIP := len(uses) == 0 && len(g.symDef) == 0
+	list := [][3]int64{} // file, place of the definition, place in us
+	var us []use
+	if err := x.uses(ctx, x.db, base, func(u use) {
+		list = append(list, [3]int64{u.file, int64(u.def), int64(len(us))})
+		us = append(us, u)
+	}); err != nil {
+		return nil, nil, err
+	}
+	b, err := json.Marshal(list)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err = x.db.QueryContext(ctx, `WITH u AS (SELECT f.id, f.scip, f.path, r.value->>2 AS at, iif(r.value->>1>0, f.def+r.value->>1-1, 0) AS def FROM json_each(?) r JOIN file f ON f.id=r.value->>0)
+		SELECT id, scip, path, at, def, coalesce((SELECT name FROM def WHERE id=u.def),''), coalesce((SELECT parent FROM def WHERE id=u.def),'') FROM u`, string(b))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -459,17 +569,17 @@ func (x *Index) Uses(ctx context.Context, name string) (uses []Use, targets []De
 		var u Use
 		var file int64
 		var exact bool
-		var lines, parent, in string
-		if err := rows.Scan(&file, &exact, &u.File, &lines, &u.Call, &u.Def, &in, &parent); err != nil {
+		var i int
+		var parent, in string
+		if err := rows.Scan(&file, &exact, &u.File, &i, &u.Def, &in, &parent); err != nil {
 			return nil, nil, err
 		}
 		if exact && !fallback[file] && !noSCIP {
 			continue
 		}
-		u.In = (&Def{Name: in, Parent: parent}).full()
-		for l := range strings.SplitSeq(lines, ",") {
-			u.Line, _ = strconv.Atoi(l)
-			if !exactAt[u.File+":"+l] {
+		u.In, u.Call = (&Def{Name: in, Parent: parent}).full(), us[i].call
+		for _, u.Line = range us[i].lines() {
+			if len(exactAt) == 0 || !exactAt[u.File+":"+strconv.Itoa(u.Line)] {
 				uses = append(uses, u)
 			}
 		}
@@ -525,15 +635,16 @@ func (x *Index) refs(ctx context.Context, w *meter, name string, n int) error {
 	}
 	fmt.Fprintf(w, "%d uses in %d files %s\n", len(uses), len(files), label)
 	if exact < len(uses) {
-		base, same := name[strings.LastIndexAny(name, ".:")+1:], 0
+		base := name[strings.LastIndexAny(name, ".:")+1:]
 		if len(targets) > 0 {
 			base = targets[0].Name
 		}
-		if err := x.db.QueryRowContext(ctx, "SELECT count(*) FROM def WHERE name=? AND kind<>'file'", base).Scan(&same); err != nil {
+		same, err := x.defs(ctx, "WHERE d.name=? AND d.kind<>'file'", base)
+		if err != nil {
 			return err
 		}
-		if same > 1 {
-			fmt.Fprintf(w, "! %d definitions have the name %s; the type is not checked. Exact: shrews scip\n", same, base)
+		if len(same) > 1 {
+			fmt.Fprintf(w, "! %d definitions have the name %s; the type is not checked. Exact: shrews scip\n", len(same), base)
 		}
 	}
 	last, in := "", ""
@@ -575,7 +686,7 @@ func (x *Index) calls(ctx context.Context, w *meter, name string, n int) error {
 			fmt.Fprintf(w, "%d more definitions; use Type.%s or file:%s\n", len(ds)-i, d.Name, d.Name)
 			break
 		}
-		g, err := x.load(ctx, &d)
+		g, err := x.near(ctx, []Def{d}, nil)
 		if err != nil {
 			return err
 		}
@@ -588,12 +699,29 @@ func (x *Index) calls(ctx context.Context, w *meter, name string, n int) error {
 			hint   string
 		}{{"calls", g.out[d.ID], true, g.unsure[d.ID], ""}, {"called by", g.in[d.ID], false, g.maybe[d.Name], "; see refs " + d.Name}} {
 			fmt.Fprintf(w, "%s %d\n", s.title, len(s.es))
-			for _, e := range s.es[:min(n, len(s.es))] {
-				id := e.from
+			shown := s.es[:min(n, len(s.es))]
+			other := func(e edge) int64 {
 				if s.to {
-					id = e.to
+					return e.to
 				}
-				o := g.defs[id]
+				return e.from
+			}
+			list, by := []int64{}, map[int64]*Def{}
+			for _, e := range shown {
+				list = append(list, other(e))
+			}
+			ds, err := x.defs(ctx, "WHERE d.id"+inList, jsonList(list))
+			if err != nil {
+				return err
+			}
+			for i := range ds {
+				by[ds[i].ID] = &ds[i]
+			}
+			for _, e := range shown {
+				o := by[other(e)]
+				if o == nil {
+					continue // it changed a moment ago
+				}
 				fmt.Fprintf(w, "  %s:%d %s [%s]\n", o.File, o.Line, o.full(), e.label())
 			}
 			more(w, n, len(s.es))

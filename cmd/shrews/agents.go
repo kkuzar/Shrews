@@ -47,7 +47,7 @@ func installAgents(out io.Writer, text string) error {
 		fmt.Fprintf(out, "✓ %s: wrote %s. Start a new session to use it\n", a.name, file)
 	}
 	if !found {
-		return errors.New("found no Claude Code and no Codex; use `shrews agents >> FILE`")
+		return errors.New("found no Claude Code and no Codex; for a different agent, save the output of `shrews agents` as a skill")
 	}
 	return nil
 }

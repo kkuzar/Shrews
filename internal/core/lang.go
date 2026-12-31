@@ -34,8 +34,9 @@ import (
 type Def struct {
 	ID                            int64
 	Name, Parent, Kind, Sig, File string
-	Doc, Line, End                int // first line with its comment, line of the name, last line
-	start                         int // first line without its comment
+	lang                          string // of the file
+	Doc, Line, End                int    // first line with its comment, line of the name, last line
+	start                         int    // first line without its comment
 	startByte, endByte, bodyFrom  int
 }
 
