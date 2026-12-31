@@ -62,6 +62,7 @@ tui               open a screen that shows the progress of the index, then all i
                   its page Folders puts folders in the index or leaves them out
 graph [FOCUS]     open the relationship view. -level dir|file|symbol -depth N -limit N -addr HOST:PORT
                   -html FILE writes one page to share, -json writes the data, -no-open does not start a browser
+                  -new makes the map of a large repository again after a change; without it, the old one shows at once
 mcp               run an MCP server on stdin and stdout
 agents            print the instructions to put in CLAUDE.md or AGENTS.md
                   -install writes them for all repositories: ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md
@@ -378,6 +379,7 @@ func graph(ctx context.Context, x *core.Index, args []string, out io.Writer) err
 	asJSON := f.Bool("json", false, "write the data")
 	addr := f.String("addr", "127.0.0.1:0", "address of the local server")
 	noOpen := f.Bool("no-open", false, "do not start a browser")
+	fresh := f.Bool("new", false, "make the map again after a change")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -392,10 +394,18 @@ func graph(ctx context.Context, x *core.Index, args []string, out io.Writer) err
 			*level = "symbol"
 		}
 	}
+	if *fresh {
+		if err := x.Remap(ctx); err != nil {
+			return err
+		}
+	}
 	if *html != "" || *asJSON {
 		g, err := x.Graph(ctx, *level, focus, *depth, *limit)
 		if err != nil {
 			return err
+		}
+		if g.Old {
+			x.Log("the map is from before the last change; add -new to make it new")
 		}
 		if *asJSON {
 			return json.NewEncoder(out).Encode(g)

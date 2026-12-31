@@ -133,6 +133,8 @@ func TestHomeProgress(t *testing.T) {
 	m, _ = m.Update(loaded{pages: [2]string{"ready\n", ""}})
 	see("last update:")
 	see("✓ [3/5] save: 0s")
+	m, _ = m.Update(loaded{old: true})
+	see("map from before the last change; press r to make it new")
 	m, _ = m.Update(core.State{N: 1, Phase: "[1/5] list", Start: at, Now: at})
 	if n := len(m.(home).steps); n != 1 {
 		t.Errorf("%d phases after a new start, want 1", n)

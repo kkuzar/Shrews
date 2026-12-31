@@ -37,6 +37,7 @@ func TestHandler(t *testing.T) {
 		{"[::1]:80", "/api/search?q=Al", `"name":"Alpha"`, 200},
 		{"127.0.0.1", "/api/source?id=2", `"text":"func Beta() {}"`, 200},
 		{"127.0.0.1", "/api/source?id=99", `"error"`, 400},
+		{"127.0.0.1", "/api/graph?level=file&new=1", `"level":"file"`, 200},
 		{"127.0.0.1", "/api/graph?level=x", `"error"`, 400},
 		{"127.0.0.1", "/etc/passwd", "", 404},
 		{"evil.example:80", "/api/source?id=1", "forbidden", 403},

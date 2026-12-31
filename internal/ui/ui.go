@@ -52,6 +52,11 @@ func Handler(x *core.Index) http.Handler {
 	}
 	num := func(r *http.Request, k string) int { n, _ := strconv.Atoi(r.FormValue(k)); return n }
 	api("graph", func(ctx context.Context, r *http.Request) (any, error) {
+		if r.FormValue("new") != "" {
+			if err := x.Remap(ctx); err != nil {
+				return nil, err
+			}
+		}
 		return x.Graph(ctx, r.FormValue("level"), r.FormValue("focus"), num(r, "depth"), min(num(r, "limit"), 2000))
 	})
 	api("search", func(ctx context.Context, r *http.Request) (any, error) {

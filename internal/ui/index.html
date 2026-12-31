@@ -65,7 +65,7 @@ aside li button:hover{background:var(--grid)} aside li small{margin-left:auto;co
   <ul id="results" role="listbox" hidden></ul>
  </div>
 </header>
-<div id="status"><span id="count" role="status"></span><span id="focusbox" hidden>Focus: <code id="focusname"></code> <button id="clear">Clear</button></span><span id="trunc" hidden></span></div>
+<div id="status"><span id="count" role="status"></span><span id="focusbox" hidden>Focus: <code id="focusname"></code> <button id="clear">Clear</button></span><span id="old" hidden>Map from before the last change <button id="renew">Make it new</button></span><span id="trunc" hidden></span></div>
 <main>
  <canvas id="cv" tabindex="0"></canvas>
  <details id="legend"><summary>Legend</summary><ul id="keys"></ul></details>
@@ -109,7 +109,7 @@ function setGraph(g) {
   }); G.big = nodes.slice().sort((a, b) => b.r - a.r || b.out_.length - a.out_.length); $("root").textContent = G.root;
   document.title = (G.root ? G.root + " · " : "") + "Shrews relationship view";
   const unit = {dir: "folders", file: "files", symbol: "symbols"}[G.level] || "nodes";
-  $("count").textContent = nodes.length + " " + unit + ", " + edges.length + " relationships"; $("trunc").hidden = !G.truncated;
+  $("count").textContent = nodes.length + " " + unit + ", " + edges.length + " relationships"; $("trunc").hidden = !G.truncated; $("old").hidden = !g.old; $("renew").hidden = isStatic;
   $("trunc").textContent = isStatic ? "Truncated: this export holds only part of the graph." : "Truncated: only part of the graph is shown. Search or double-click to narrow it.";
   syncControls(); moved = false; alpha = nodes.length ? 1 : 0; const t0 = performance.now();
   for (let i = 0; i < 90 && alpha > 0 && performance.now() - t0 < 150; i++) tick(); fit(); matrixHome(); draw();
@@ -319,7 +319,7 @@ function select(n, center) {
   const close = el("button", "×"); close.id = "close"; close.setAttribute("aria-label", "Close details"); close.onclick = () => { select(null); cv.focus(); };
   side.append(close, el("h2", n.name), el("p", (n.kind || "node") + (n.lang ? " · " + n.lang : "")));
   side.append(el("p", where(n) + (n.end > n.line && n.line ? "–" + n.end : ""), "mono"));
-  side.append(el("p", "Index totals: used by " + (n.in || 0) + ", uses " + (n.out || 0) + ".")); if (!isStatic) {
+  side.append(el("p", (n.part ? "In this graph" : "Index totals") + ": " + totals(n) + ".")); if (!isStatic) {
     const b = el("button", G.level === "dir" ? "Open files in this folder" : G.level === "file" ? "Open symbols in this file" : "Focus on this symbol");
     b.onclick = () => drill(n); side.append(b);
   }
@@ -344,8 +344,9 @@ function message(text, action) {
   const m = $("msg"); m.textContent = ""; m.hidden = !text; if (!text) return; m.append(el("p", text));
   if (action) { const b = el("button", action[0]); b.onclick = action[1]; m.append(b); }
 }
-async function load() {
-  const seq = ++loadSeq; syncControls(); message("Loading graph…"); const q = new URLSearchParams({level: S.level, focus: S.focus, depth: S.depth, limit: 600});
+function totals(n) { return n.part ? "used by " + n.in_.length + ", uses " + n.out_.length : "used by " + (n.in || 0) + ", uses " + (n.out || 0); }
+async function load(fresh) {
+  const seq = ++loadSeq; syncControls(); message("Loading graph…"); const q = new URLSearchParams({level: S.level, focus: S.focus, depth: S.depth, limit: 600}); if (fresh === true) q.set("new", 1);
   try {
     const g = await api("api/graph?" + q); if (seq === loadSeq) setGraph(g);
   } catch (e) {
@@ -383,7 +384,7 @@ $("levels").onclick = e => { const l = e.target.dataset.level; if (l) go({level:
   const v = e.target.dataset.view; if (!v) return; S.view = v; hover = cursor = null; tip.hidden = true;
   syncControls(); $("legend").open = v === "graph" && W > 640; writeHash(false); if (v === "graph" && !moved) fit(); draw();
 }; $("depth").onchange = e => go({depth: +e.target.value}); $("color").onchange = e => { S.color = e.target.value; regroup(); if (sel) select(sel); draw(); };
-$("clear").onclick = () => go({focus: ""}); $("fit").onclick = () => { moved = false; fit(); draw(); }; $("zin").onclick = () => zoom(1.35);
+$("renew").onclick = () => load(true); $("clear").onclick = () => go({focus: ""}); $("fit").onclick = () => { moved = false; fit(); draw(); }; $("zin").onclick = () => zoom(1.35);
 $("zout").onclick = () => zoom(1 / 1.35);
 
 // ---- pointer and keyboard
@@ -423,7 +424,7 @@ const pointers = new Map(); let drag = null; cv.addEventListener("pointerdown", 
   }
   const n = nodeAt(x, y); if (n !== hover) { hover = n; draw(); }
   cv.style.cursor = n ? "pointer" : "grab";
-  showTip(n ? n.name + "\n" + (n.kind || "") + " · " + where(n) + "\nused by " + (n.in || 0) + " · uses " + (n.out || 0) : "", x, y);
+  showTip(n ? n.name + "\n" + (n.kind || "") + " · " + where(n) + "\n" + totals(n) : "", x, y);
 });
 function release(e) {
   pointers.delete(e.pointerId); const d = drag; drag = null; if (!d) return; if (d.node) d.node.fixed = false; if (d.far || e.type === "pointercancel") return;
