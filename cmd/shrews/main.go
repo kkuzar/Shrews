@@ -79,17 +79,14 @@ version
 
 const agents = `## Code search: shrews
 
-Use ` + "`shrews`" + ` before grep, find or reading full files. It returns small, current answers.
-
 ` + "```" + `
 %s
 ` + "```" + `
 
-- It always sees your last edit. You never need to run an index command.
-- Know the name: ` + "`shrews show NAME`" + `. Do not open the file.
-- Do not know the name: ` + "`shrews find WORDS`" + `, then ` + "`show`" + `.
-- Before you change a function: ` + "`shrews refs NAME`" + `. For the flow of calls: ` + "`shrews calls NAME`" + `.
-- Give several names in one call: ` + "`shrews show A B C`" + `. When an answer says that it is cut, add ` + "`-n N`" + `.
+- Definitions: ` + "`shrews show A B C`" + `. For a common name, use ` + "`Type.name`" + ` or ` + "`path/to/file:name`" + `.
+- Uses: ` + "`shrews refs NAME`" + `. Call relationships: ` + "`shrews calls NAME`" + `.
+- Unknown name: ` + "`shrews find WORDS`" + `.
+- Plain text, logs, or a known file: use ` + "`rg`" + ` or read the file directly.
 - Code on a different branch: add ` + "`-in BRANCH`" + `. Do not check it out.
 - Before a merge, a rebase or a pull request: ` + "`shrews merge`" + `. It finds changed functions that Git merges without a conflict, but that break their users.
 - In a Git worktree, ask as usual. If Shrews says that the worktree gets a full index of its own, tell the user about ` + "`shrews index -branches`" + `.
@@ -99,7 +96,7 @@ Use ` + "`shrews`" + ` before grep, find or reading full files. It returns small
 // skill stands before the instructions, so that they are a SKILL.md file for all agents that read skills.
 const skill = `---
 name: shrews
-description: Search and read code with the shrews command. Use it before grep, find or opening files, to find a function, type or file, to see its source, its users and its calls, to look at a different branch, and to check what a merge breaks.
+description: Use shrews show for definitions, refs for uses, calls for call relationships, and find when the name is unknown. Use rg or direct reads for plain text, logs, and known files.
 ---
 
 `
@@ -511,7 +508,9 @@ type question struct {
 // serveMCP has one tool with a list of questions: a short description and few round trips.
 func serveMCP(ctx context.Context, x *core.Index, in io.Reader, out io.Writer) error {
 	s := mcp.NewServer(&mcp.Implementation{Name: "shrews", Version: versionText()}, &mcp.ServerOptions{
-		Instructions: "Use the shrews tool before grep or reading full files in " + filepath.Base(x.Root) + ". Put several questions in one call.",
+		Instructions: "Use show for definitions, refs for uses, calls for call relationships, and find when the name is unknown. " +
+			"Qualify common names with Type.name or path/to/file:name. Put several questions in one call. " +
+			"Use rg or read files directly for plain text, logs, and known files.",
 	})
 	no := false
 	mcp.AddTool(s, &mcp.Tool{

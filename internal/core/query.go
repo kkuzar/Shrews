@@ -20,9 +20,9 @@ import (
 )
 
 // Usage describes the questions. The CLI, the MCP server and `shrews agents` all show this text.
-const Usage = `s QUERY           text or regex search. Filters: file:PATH -file:PATH lang:go case:yes "exact phrase"
+const Usage = `show A B C        source of one or more definitions (Name, Type.Name, file.go:Name, file.go:42); a file path gives its outline
 find WORDS        find functions, types and documents by meaning words (BM25)
-show NAME|FILE    source of a definition (Name, Type.Name, file.go:Name, file.go:42); a file path gives its outline
+s QUERY           text or regex search. Filters: file:PATH -file:PATH lang:go case:yes "exact phrase"
 refs NAME         who uses NAME, grouped by file, with the function that holds each use
 calls NAME        what NAME calls, and who calls NAME
 show NAME -in BRANCH   ask another branch without a checkout; it works with all questions
@@ -78,6 +78,8 @@ func lineRange(a, b int) string {
 	return fmt.Sprintf("%d-%d", a, b)
 }
 
+const lookupLimit = 200
+
 // Lookup finds definitions by Name, Parent.Name, path:Name or path:line.
 func (x *Index) Lookup(ctx context.Context, s string) ([]Def, error) {
 	file, name, hasFile := cutLast(strings.ReplaceAll(s, "::", "."), ":")
@@ -101,8 +103,8 @@ func (x *Index) Lookup(ctx context.Context, s string) ([]Def, error) {
 		parent, base = "", parent
 	}
 	return x.defs(ctx, `WHERE d.name=? AND (?='' OR d.parent=? OR d.parent LIKE ?) AND (?='' OR f.path LIKE ?)
-		ORDER BY d.kind='file', d.kind='variable', f.path LIKE '%test%', d.line=d.end, length(f.path), f.path, d.line LIMIT 200`,
-		base, parent, parent, "%."+parent, file, "%"+file+"%")
+		ORDER BY d.kind='file', d.kind='variable', f.path LIKE '%test%', d.line=d.end, length(f.path), f.path, d.line LIMIT ?`,
+		base, parent, parent, "%."+parent, file, "%"+file+"%", lookupLimit)
 }
 
 func cutLast(s, sep string) (string, string, bool) {
@@ -189,11 +191,11 @@ func (x *Index) answer(ctx context.Context, w *meter, cmd string, pos []string, 
 		var err error
 		switch cmd {
 		case "show":
-			err = x.show(ctx, w, p, limit(3))
+			err = x.show(ctx, w, p, n)
 		case "refs":
-			err = x.refs(ctx, w, p, limit(60))
+			err = x.refs(ctx, w, p, n)
 		case "calls":
-			err = x.calls(ctx, w, p, limit(40))
+			err = x.calls(ctx, w, p, n)
 		default:
 			return fmt.Errorf("unknown command %q. Use:\n%s", cmd, Usage)
 		}
@@ -202,6 +204,35 @@ func (x *Index) answer(ctx context.Context, w *meter, cmd string, pos []string, 
 		}
 	}
 	return nil
+}
+
+// summarizeName keeps broad symbol queries short and points to narrower queries.
+func summarizeName(w *meter, name string, ds []Def, n int) bool {
+	if n > 0 || len(ds) <= 5 || strings.ContainsAny(name, ".:") {
+		return false
+	}
+	var files []string
+	counts := map[string]int{}
+	for _, d := range ds {
+		if counts[d.File] == 0 {
+			files = append(files, d.File)
+		}
+		counts[d.File]++
+	}
+	w.cut = 1
+	prefix := ""
+	if len(ds) == lookupLimit {
+		prefix = "First "
+	}
+	fmt.Fprintf(w, "%s%d definitions of %s in %d files:\n", prefix, len(ds), name, len(files))
+	for _, file := range files[:min(8, len(files))] {
+		fmt.Fprintf(w, "  %s (%d)\n", file, counts[file])
+	}
+	if len(files) > 8 {
+		fmt.Fprintf(w, "  ... %d more files\n", len(files)-8)
+	}
+	fmt.Fprintf(w, "Use Type.%s, %s:%s, or a file and line. Add -n N for unqualified results.\n", name, files[0], name)
+	return true
 }
 
 func more(w *meter, shown, total int) {
@@ -424,6 +455,10 @@ func (x *Index) show(ctx context.Context, w *meter, name string, n int) error {
 			return err
 		}
 	}
+	if summarizeName(w, name, ds, n) {
+		return nil
+	}
+	n = cmp.Or(max(n, 0), 3)
 	if o := otherCase(name); o != name {
 		others, err := x.Lookup(ctx, o)
 		if err != nil {
@@ -502,10 +537,16 @@ type Use struct {
 }
 
 // Uses finds the uses of a name: exact ones in files with SCIP data, name matches in the others.
-func (x *Index) Uses(ctx context.Context, name string) (uses []Use, targets []Def, err error) {
-	if targets, err = x.Lookup(ctx, name); err != nil {
+func (x *Index) Uses(ctx context.Context, name string) ([]Use, []Def, error) {
+	targets, err := x.Lookup(ctx, name)
+	if err != nil {
 		return nil, nil, err
 	}
+	return x.usesFor(ctx, name, targets)
+}
+
+func (x *Index) usesFor(ctx context.Context, name string, targets []Def) ([]Use, []Def, error) {
+	var uses []Use
 	base := name
 	if len(targets) > 0 {
 		base = targets[0].Name
@@ -594,7 +635,15 @@ func (x *Index) Uses(ctx context.Context, name string) (uses []Use, targets []De
 }
 
 func (x *Index) refs(ctx context.Context, w *meter, name string, n int) error {
-	uses, targets, err := x.Uses(ctx, name)
+	targets, err := x.Lookup(ctx, name)
+	if err != nil {
+		return err
+	}
+	if summarizeName(w, name, targets, n) {
+		return nil
+	}
+	n = cmp.Or(max(n, 0), 60)
+	uses, _, err := x.usesFor(ctx, name, targets)
 	if err != nil {
 		return err
 	}
@@ -677,6 +726,10 @@ func (x *Index) calls(ctx context.Context, w *meter, name string, n int) error {
 	if err != nil {
 		return err
 	}
+	if summarizeName(w, name, ds, n) {
+		return nil
+	}
+	n = cmp.Or(max(n, 0), 40)
 	ds = slices.DeleteFunc(ds, func(d Def) bool { return d.Kind == "file" })
 	if len(ds) == 0 {
 		return x.missing(ctx, w, name)
